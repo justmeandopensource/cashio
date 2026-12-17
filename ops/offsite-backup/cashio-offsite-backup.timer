@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Cashio off-host backup to Backblaze B2
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

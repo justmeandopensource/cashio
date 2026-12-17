@@ -1,0 +1,12 @@
+[Unit]
+Description=Cashio off-host backup to Backblaze B2
+Wants=network-online.target
+After=network-online.target docker.service
+# Telegram alert with the error line (channel set in /etc/cashio-offsite/config.env)
+OnFailure=cashio-offsite-notify@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/cashio-offsite/cashio_offsite.py backup
+TimeoutStartSec=20min
+Nice=10

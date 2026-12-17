@@ -92,6 +92,13 @@ Protected routes require JWT; the axios instance injects the bearer token from Z
 
 - Docker Compose runs three services: `db` (PostgreSQL), `backend` (port 8000), `frontend` (Nginx, port 3000).
 - In local dev mode, only `db` runs in Docker; backend and frontend run as native processes.
+- Off-host backups live in `ops/offsite-backup/`, outside Docker Compose:
+  - host systemd timers, a stdlib-only Python script and age encryption;
+  - copies go to Backblaze B2 with Object Lock;
+  - a weekly restore check;
+  - Telegram alerts.
+
+  Installed by hand per host; see that README. On the production host the script lives in `/opt/cashio-offsite/` and its config in `/etc/cashio-offsite/`.
 - Frontend is built with Vite and served via Nginx in production. `nginx.conf.template` is rendered at container startup via `entrypoint.sh` to inject runtime env vars.
 
 ## Environment

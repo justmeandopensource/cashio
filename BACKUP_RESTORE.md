@@ -1,5 +1,17 @@
 # Backup & Restore — Cashio
 
+## Off-Host Backups (Backblaze B2)
+
+The backups described below stay on the Cashio host, in the `backups_data` Docker volume. They do not survive losing the host. Nothing creates them on a schedule: they are made on demand, from the UI, the CLI or the API. Scheduled backups are off-host only.
+
+Separately, a host-level systemd job copies the database off the host every night:
+- encrypted with age;
+- stored in a Backblaze B2 bucket with Object Lock (daily, monthly and yearly tiers);
+- a weekly restore check proves the copies restore;
+- failures and a weekly summary are alerted on Telegram.
+
+It is **not** part of Docker Compose and is **not** set up automatically on a new host. See **[`ops/offsite-backup/README.md`](ops/offsite-backup/README.md)** for setup, alerts, operation and restoring from B2.
+
 ## Backup Format
 
 All backups use **`.sql.gz`** — plain SQL compressed with gzip.

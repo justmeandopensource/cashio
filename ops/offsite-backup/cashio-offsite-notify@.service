@@ -1,0 +1,9 @@
+[Unit]
+Description=Cashio off-host backup alert for %i
+
+[Service]
+Type=oneshot
+# Root: reads the failed run's journal and /etc/cashio-offsite for the B2 status line.
+# The Telegram channel comes from config.env (TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID, or TELEGRAM_ENV_FILE).
+ExecStart=/usr/bin/python3 /opt/cashio-offsite/cashio_offsite.py notify %i
+TimeoutStartSec=2min
