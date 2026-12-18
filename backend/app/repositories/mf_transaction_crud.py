@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 from sqlalchemy.orm import Session
 from sqlalchemy import and_
 from uuid import UUID
@@ -13,7 +14,6 @@ def create_mf_transaction(
     db: Session, ledger_id: int, transaction_data: mutual_funds_schema.MfTransactionCreate
 ) -> MfTransaction:
     """Create a new MF transaction and associated financial transaction."""
-    from decimal import Decimal
     from app.repositories.mutual_fund_crud import get_mutual_fund_by_id, update_mutual_fund_balances
 
     # Validate mutual fund exists and belongs to ledger
