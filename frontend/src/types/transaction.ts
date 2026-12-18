@@ -88,6 +88,12 @@ export interface TransferEditData {
   destination_ledger_id: number;
   source_ledger_name: string;
   destination_ledger_name: string;
+  /** Amount leaving the source, excluding the fee */
+  transfer_amount: number;
+  /** Transfer fee; 0 when there is none */
+  fee_amount: number;
+  fee_category_id: number | null;
+  fee_category_name: string | null;
 }
 
 export interface TransactionsResponse {

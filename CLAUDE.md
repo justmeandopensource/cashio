@@ -69,6 +69,12 @@ backend/app/
 
 The 10 feature domains are: `user`, `ledger`, `account`, `transaction`, `category`, `tag`, `physical_assets`, `mutual_funds`, `insights`, `system`. Each domain has a corresponding router, service, repository, and schema module.
 
+**Transfers with a fee** (`repositories/transaction_crud.py`):
+- Storage: the source leg has `debit = amount + fee` and `is_split = true`, with two splits: "Transfer amount" (no category) and "Transfer fee" (the fee's expense category). The destination leg is credited the amount (same ledger) or `destination_amount` (cross-ledger).
+- `get_transfer_fee_parts` is the one reader of that shape. The transfer GET returns its result as `transfer_amount`, `fee_amount`, `fee_category_id` and `fee_category_name`.
+- `TransferUpdate.source_amount` excludes the fee. If the transfer has a fee and the PUT leaves `fee_amount` out, it is refused with 400 before anything is written. Older API clients sent the fee-inclusive debit as `source_amount` with no fee, which dropped the fee and over-credited the destination. An explicit `null` or `0` removes the fee.
+- Transfer amounts are quantised to 2 decimals with `_money` before any arithmetic, so the debit always equals the sum of its splits.
+
 Database tables are auto-created from SQLAlchemy models on startup. SQL migrations are not yet set up: there is no `backend/migrations/` directory, so `run_migrations.py` logs `migrations_dir_not_found` and exits without doing anything.
 
 ### Frontend (React + TypeScript, feature-based)

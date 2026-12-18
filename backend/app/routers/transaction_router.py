@@ -194,6 +194,13 @@ def get_transfer_transactions(
     user: user_schema.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    """Both legs of a transfer, plus its amount and fee as separate fields.
+
+    `transfer_amount` excludes the fee, and `transfer_amount + fee_amount` equals
+    the source leg's debit. `fee_amount` is 0 and the fee category fields are
+    null when the transfer has no fee. To update a transfer, send
+    `transfer_amount` as `source_amount` with `fee_amount` and `fee_category_id`.
+    """
     try:
         # Validate that the transfer_id is a valid UUID
         UUID(transfer_id)
@@ -253,6 +260,16 @@ def update_transfer_transaction(
     user: user_schema.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    """Replace a transfer (whole-object update).
+
+    `source_amount` excludes the fee; the source is debited source_amount +
+    fee_amount. `fee_amount` > 0 sets the fee and needs `fee_category_id` (one
+    of your expense categories, not a group); null or 0 removes the fee. If
+    the transfer has a fee and the request leaves `fee_amount` out, the update
+    is refused with 400 and nothing changes. Same-ledger transfers ignore
+    `destination_amount`; cross-ledger transfers require it. Amounts are
+    rounded to 2 decimals.
+    """
     try:
         UUID(transfer_id)
     except ValueError:

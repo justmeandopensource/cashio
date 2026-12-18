@@ -27,6 +27,8 @@ Cashio is a full-stack personal finance management application supporting multi-
 ## Transactions
 - Add **income**, **expense**, or **transfer** transactions
 - **Split transactions** across multiple categories in a single entry
+- **Transfer fees:** a transfer can carry a fee booked to an expense category. The source account is debited amount + fee, the destination receives the amount, and the fee counts as spend in insights and budgets
+- **Fee-safe transfer edits:** `GET /ledger/transfer/{id}` returns `transfer_amount` (excluding the fee), `fee_amount`, `fee_category_id` and `fee_category_name`. `PUT /ledger/{id}/transfer/{transfer_id}` takes `source_amount` excluding the fee. An update to a transfer with a fee that leaves `fee_amount` out is refused (400) and changes nothing; `fee_amount` `0` or `null` removes the fee
 - **Copy** an existing transaction for quick re-entry
 - Edit and delete transactions
 - **Advanced filtering:** date range, category, tags (any/all), store, location, type, notes keyword

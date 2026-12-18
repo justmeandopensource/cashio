@@ -1,5 +1,5 @@
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import List, Optional
 from uuid import uuid4
 
@@ -236,6 +236,67 @@ def create_transaction(db: Session, transaction: TransactionCreate):
     return db_transaction
 
 
+_CENT = Decimal("0.01")
+
+
+def _money(value) -> Decimal:
+    """Quantise an amount to the 2 decimals the Numeric(15, 2) columns hold."""
+    return Decimal(str(value)).quantize(_CENT, rounding=ROUND_HALF_UP)
+
+
+def get_transfer_fee_parts(db: Session, source_tx: Transaction) -> dict:
+    """Split a transfer's source leg into the bare transfer amount and its fee.
+
+    A transfer with a fee is stored as a split source leg: a "Transfer amount"
+    split with no category and a "Transfer fee" split with the fee category.
+    The fee is the sum of the splits that carry a category; the transfer
+    amount is the remainder, so transfer_amount + fee_amount == debit.
+    """
+    debit = Decimal(str(source_tx.debit))
+    parts = {
+        "transfer_amount": debit,
+        "fee_amount": Decimal("0.00"),
+        "fee_category_id": None,
+        "fee_category_name": None,
+    }
+    if not source_tx.is_split:
+        return parts
+    fee_splits = (
+        db.query(TransactionSplit)
+        .options(joinedload(TransactionSplit.category))
+        .filter(
+            TransactionSplit.transaction_id == source_tx.transaction_id,
+            TransactionSplit.category_id.isnot(None),
+        )
+        .order_by(TransactionSplit.split_id)
+        .all()
+    )
+    fee = sum((Decimal(str(s.debit)) for s in fee_splits), Decimal("0.00"))
+    if fee <= 0:
+        return parts
+    first = fee_splits[0]
+    return {
+        "transfer_amount": debit - fee,
+        "fee_amount": fee,
+        "fee_category_id": first.category_id,
+        "fee_category_name": first.category.name if first.category else None,
+    }
+
+
+def _validate_fee_category(db: Session, category_id: int, user_id: int) -> None:
+    category = db.query(Category).filter(Category.category_id == category_id).first()
+    if (
+        not category
+        or category.user_id != user_id
+        or category.type != "expense"
+        or category.is_group
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="fee_category_id must be one of your expense categories (not a group)",
+        )
+
+
 def create_transfer_transaction(db: Session, transfer: TransferCreate, user_id: int):
     # Fetch source and destination accounts
     source_account = (
@@ -289,8 +350,11 @@ def create_transfer_transaction(db: Session, transfer: TransferCreate, user_id: 
             )
         destination_amount = transfer.destination_amount
 
+    source_amount = _money(transfer.source_amount)
+    destination_amount = _money(destination_amount)
+
     # Ensure amounts are non-zero
-    if transfer.source_amount <= 0 or destination_amount <= 0:
+    if source_amount <= 0 or destination_amount <= 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Transfer amount is not valid",
@@ -299,8 +363,8 @@ def create_transfer_transaction(db: Session, transfer: TransferCreate, user_id: 
     # Generate a unique transfer_id
     transfer_id = uuid4()
 
-    fee_amount = transfer.fee_amount or 0
-    total_source_debit = transfer.source_amount + fee_amount
+    fee_amount = _money(transfer.fee_amount or 0)
+    total_source_debit = source_amount + fee_amount
     has_fee = fee_amount > 0
 
     if has_fee and not transfer.fee_category_id:
@@ -308,6 +372,8 @@ def create_transfer_transaction(db: Session, transfer: TransferCreate, user_id: 
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="fee_category_id is required when fee_amount is provided",
         )
+    if has_fee:
+        _validate_fee_category(db, transfer.fee_category_id, user_id)  # type: ignore[arg-type]
 
     # Create expense transaction on source account
     transferOut = TransactionCreate(
@@ -330,14 +396,14 @@ def create_transfer_transaction(db: Session, transfer: TransferCreate, user_id: 
         db.add(TransactionSplit(
             transaction_id=source_tx.transaction_id,
             category_id=None,
-            debit=Decimal(str(transfer.source_amount)),
+            debit=source_amount,
             credit=Decimal("0.00"),
             notes="Transfer amount",
         ))
         db.add(TransactionSplit(
             transaction_id=source_tx.transaction_id,
             category_id=transfer.fee_category_id,
-            debit=Decimal(str(fee_amount)),
+            debit=fee_amount,
             credit=Decimal("0.00"),
             notes="Transfer fee",
         ))
@@ -479,6 +545,7 @@ def get_transfer_transactions(db: Session, transfer_id: str):
         "destination_ledger_name": destination_ledger.name,
         "source_ledger_id": source_ledger.ledger_id,
         "destination_ledger_id": destination_ledger.ledger_id,
+        **get_transfer_fee_parts(db, source_transaction),
     }
 
 
@@ -508,6 +575,16 @@ def update_transfer_transaction(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Source or destination transaction not found",
         )
+
+    # The transfer being edited must be the caller's (the checks below only
+    # cover the new accounts).
+    for tx in (source_tx, destination_tx):
+        account = db.query(Account).filter(Account.account_id == tx.account_id).first()
+        if not account or account.ledger.user_id != user_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Transfer transactions not found or incomplete",
+            )
 
     # Fetch and validate new accounts
     new_source_account = (
@@ -542,32 +619,56 @@ def update_transfer_transaction(
             detail="Source or destination account does not belong to the user",
         )
 
+    existing = get_transfer_fee_parts(db, source_tx)
+
+    # A transfer with a fee can only be updated by a request that states the
+    # fee. Clients that predate the fee fields send source_amount = amount +
+    # fee and no fee_amount; accepting that would drop the fee and over-credit
+    # the destination, so it is refused instead.
+    if existing["fee_amount"] > 0 and "fee_amount" not in transfer_update.model_fields_set:
+        amount, fee = existing["transfer_amount"], existing["fee_amount"]
+        cat = existing["fee_category_id"]
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"This transfer has a fee: amount {amount} + fee {fee} (category {cat}) "
+                f"= {source_tx.debit} debited. The request did not state fee_amount, so "
+                f"nothing was changed. To keep the fee send source_amount={amount} "
+                f"(excluding the fee) with fee_amount={fee} and fee_category_id={cat}; "
+                "to remove it send fee_amount=0."
+            ),
+        )
+
+    source_amount = _money(transfer_update.source_amount)
+    fee_amount = _money(transfer_update.fee_amount or 0)
+    has_fee = fee_amount > 0
+
     # Determine destination amount
     if new_source_account.ledger_id == new_destination_account.ledger_id:
-        destination_amount = transfer_update.source_amount
+        destination_amount = source_amount
     else:
         if transfer_update.destination_amount is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Destination amount is required for cross-ledger transfers",
             )
-        destination_amount = transfer_update.destination_amount
+        destination_amount = _money(transfer_update.destination_amount)
 
-    if transfer_update.source_amount <= 0 or destination_amount <= 0:
+    if source_amount <= 0 or destination_amount <= 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Transfer amount is not valid",
         )
-
-    fee_amount = transfer_update.fee_amount or 0
-    total_source_debit = transfer_update.source_amount + fee_amount
-    has_fee = fee_amount > 0
 
     if has_fee and not transfer_update.fee_category_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="fee_category_id is required when fee_amount is provided",
         )
+    if has_fee and transfer_update.fee_category_id != existing["fee_category_id"]:
+        _validate_fee_category(db, transfer_update.fee_category_id, user_id)  # type: ignore[arg-type]
+
+    total_source_debit = source_amount + fee_amount
 
     # Reverse balances on old transactions
     update_account_balance(db, source_tx, reverse=True)
@@ -575,7 +676,7 @@ def update_transfer_transaction(
 
     # Update source transaction
     source_tx.account_id = transfer_update.source_account_id
-    source_tx.debit = Decimal(str(total_source_debit))
+    source_tx.debit = total_source_debit
     source_tx.credit = Decimal("0.00")
     source_tx.date = transfer_update.date
     source_tx.notes = transfer_update.notes
@@ -583,7 +684,7 @@ def update_transfer_transaction(
 
     # Update destination transaction
     destination_tx.account_id = transfer_update.destination_account_id
-    destination_tx.credit = Decimal(str(destination_amount))
+    destination_tx.credit = destination_amount
     destination_tx.debit = Decimal("0.00")
     destination_tx.date = transfer_update.date
     destination_tx.notes = transfer_update.notes
@@ -597,14 +698,14 @@ def update_transfer_transaction(
         db.add(TransactionSplit(
             transaction_id=source_tx.transaction_id,
             category_id=None,
-            debit=Decimal(str(transfer_update.source_amount)),
+            debit=source_amount,
             credit=Decimal("0.00"),
             notes="Transfer amount",
         ))
         db.add(TransactionSplit(
             transaction_id=source_tx.transaction_id,
             category_id=transfer_update.fee_category_id,
-            debit=Decimal(str(fee_amount)),
+            debit=fee_amount,
             credit=Decimal("0.00"),
             notes="Transfer fee",
         ))

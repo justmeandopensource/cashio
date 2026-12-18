@@ -3,7 +3,7 @@ from decimal import Decimal
 from app.schemas import JsonDecimal
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.tag_schema import Tag, TagCreate
 
@@ -175,6 +175,17 @@ class TransferCreate(BaseModel):
 
 
 class TransferUpdate(BaseModel):
+    """Whole-object update of a transfer.
+
+    `source_amount` excludes the fee; the source is debited source_amount +
+    fee_amount. Fee rules:
+    - `fee_amount` > 0 sets the fee and needs `fee_category_id`.
+    - `fee_amount` null or 0 means no fee, and removes an existing one.
+    - `fee_amount` absent from the request is refused (400) when the transfer
+      has a fee: older clients sent the fee-inclusive debit as source_amount
+      and no fee, which dropped the fee and over-credited the destination.
+    """
+
     source_account_id: int
     destination_account_id: int
     source_amount: JsonDecimal
@@ -193,8 +204,8 @@ class TransferUpdate(BaseModel):
             raise ValueError("source_amount must be greater than 0")
         if self.destination_amount is not None and self.destination_amount <= 0:
             raise ValueError("destination_amount must be greater than 0")
-        if self.fee_amount is not None and self.fee_amount <= 0:
-            raise ValueError("fee_amount must be greater than 0")
+        if self.fee_amount is not None and self.fee_amount < 0:
+            raise ValueError("fee_amount must not be negative")
         return self
 
 
@@ -207,3 +218,11 @@ class TransferTransactionResponse(BaseModel):
     destination_ledger_name: str
     source_ledger_id: Optional[int] = None
     destination_ledger_id: Optional[int] = None
+    transfer_amount: JsonDecimal = Field(
+        description="Amount leaving the source, excluding the fee"
+    )
+    fee_amount: JsonDecimal = Field(
+        default=Decimal("0"), description="Transfer fee; 0 when there is none"
+    )
+    fee_category_id: Optional[int] = None
+    fee_category_name: Optional[str] = None

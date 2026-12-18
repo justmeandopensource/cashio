@@ -245,29 +245,15 @@ export function useTransferFundsForm({
           setHighlightedToIndex(-1);
           setIsNotesSuggestionsOpen(false);
 
-          // If source tx has splits (fee), fetch them to separate transfer amount from fee
-          let resolvedAmount = String(srcTx.debit);
-          let resolvedFeeAmount = "";
-          let resolvedFeeCategoryId: string | number = "";
-
-          if (srcTx.is_split) {
-            try {
-              const splitsRes = await api.get(
-                `/ledger/${ledgerId}/transaction/${srcTx.transaction_id}/splits`
-              );
-              const splits = splitsRes.data;
-              const feeSplit = splits.find((s: any) => s.category_id !== null);
-              const transferSplit = splits.find((s: any) => s.category_id === null);
-              resolvedAmount = String(transferSplit ? transferSplit.debit : srcTx.debit);
-              if (feeSplit) {
-                resolvedFeeAmount = String(feeSplit.debit);
-                // Keep as raw value (number) for dropdown matching
-                resolvedFeeCategoryId = feeSplit.category_id ?? "";
-              }
-            } catch {
-              // Keep defaults
-            }
-          }
+          // The transfer GET reports the amount and the fee separately. Never
+          // fall back to the source debit: it includes the fee, and saving it
+          // as the amount would drop the fee and over-credit the destination.
+          const fee = Number(editTransferData.fee_amount ?? 0);
+          const resolvedAmount = String(editTransferData.transfer_amount);
+          const resolvedFeeAmount = fee > 0 ? String(fee) : "";
+          // Keep as raw value (number) for dropdown matching
+          const resolvedFeeCategoryId: string | number =
+            fee > 0 ? (editTransferData.fee_category_id ?? "") : "";
 
           setAmount(resolvedAmount);
           setFeeAmount(resolvedFeeAmount);
@@ -341,28 +327,12 @@ export function useTransferFundsForm({
             setHighlightedToIndex(-1);
             setIsNotesSuggestionsOpen(false);
 
-            // Handle fee splits
-            let resolvedAmount = String(srcTx.debit);
-            let resolvedFeeAmount = "";
-            let resolvedFeeCategoryId: string | number = "";
-
-            if (srcTx.is_split) {
-              try {
-                const splitsRes = await api.get(
-                  `/ledger/${ledgerId}/transaction/${srcTx.transaction_id}/splits`
-                );
-                const splits = splitsRes.data;
-                const feeSplit = splits.find((s: any) => s.category_id !== null);
-                const transferSplit = splits.find((s: any) => s.category_id === null);
-                resolvedAmount = String(transferSplit ? transferSplit.debit : srcTx.debit);
-                if (feeSplit) {
-                  resolvedFeeAmount = String(feeSplit.debit);
-                  resolvedFeeCategoryId = feeSplit.category_id ?? "";
-                }
-              } catch {
-                // Keep defaults
-              }
-            }
+            // Amount and fee come separately from the transfer GET
+            const fee = Number(transferData.fee_amount ?? 0);
+            const resolvedAmount = String(transferData.transfer_amount);
+            const resolvedFeeAmount = fee > 0 ? String(fee) : "";
+            const resolvedFeeCategoryId: string | number =
+              fee > 0 ? (transferData.fee_category_id ?? "") : "";
 
             setAmount(resolvedAmount);
             setFeeAmount(resolvedFeeAmount);
