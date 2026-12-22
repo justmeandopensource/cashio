@@ -1331,6 +1331,87 @@ def get_transactions_stats_for_ledger_id(
     }
 
 
+_SPLIT_FIELDS = ("credit", "debit", "is_split", "splits")
+
+
+def _check_update_final_state(
+    db: Session,
+    tx: Transaction,
+    update_data: dict,
+    new_splits: Optional[List[dict]],
+) -> Optional[List[dict]]:
+    """Refuse an update whose result would be inconsistent. Writes nothing.
+
+    Checks the transaction as it would be after the update: incoming fields
+    over the stored row, incoming splits or else the stored ones. A split
+    transaction's splits must add up to its amount on both sides, because
+    balances use the parent amount while reports use the splits.
+
+    Returns the splits to write: None leaves the stored rows alone, an empty
+    list deletes them.
+    """
+    credit = _money(update_data.get("credit", tx.credit))
+    debit = _money(update_data.get("debit", tx.debit))
+    is_split = update_data.get("is_split", tx.is_split)
+
+    if not ((credit > 0 and debit == 0) or (debit > 0 and credit == 0)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Exactly one of credit and debit must be greater than 0 "
+                f"(credit {credit}, debit {debit})"
+            ),
+        )
+    # Transfer and mutual-fund legs have their own split shape and writers.
+    if tx.is_transfer or tx.is_mf_transaction:
+        return new_splits
+    # A request that touches none of these cannot change the split invariant,
+    # so edits such as notes or tags keep working on any stored row.
+    if not any(key in update_data for key in _SPLIT_FIELDS):
+        return new_splits
+
+    if not is_split:
+        if new_splits:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "splits were sent but the transaction is not split; "
+                    "send is_split=true with them"
+                ),
+            )
+        # Un-splitting drops the stored rows, which search would still match.
+        return [] if "is_split" in update_data else new_splits
+
+    if new_splits is not None:
+        count = len(new_splits)
+        split_credit = sum((s["credit"] for s in new_splits), Decimal("0.00"))
+        split_debit = sum((s["debit"] for s in new_splits), Decimal("0.00"))
+    else:
+        count, split_credit, split_debit = (
+            db.query(
+                func.count(TransactionSplit.split_id),
+                func.coalesce(func.sum(TransactionSplit.credit), 0),
+                func.coalesce(func.sum(TransactionSplit.debit), 0),
+            )
+            .filter(TransactionSplit.transaction_id == tx.transaction_id)
+            .one()
+        )
+    if count == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A split transaction needs at least one split",
+        )
+    if _money(split_credit) != credit or _money(split_debit) != debit:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Splits (credit {_money(split_credit)}, debit {_money(split_debit)}) "
+                f"do not add up to the transaction (credit {credit}, debit {debit})"
+            ),
+        )
+    return new_splits
+
+
 def update_transaction(
     db: Session,
     transaction_id: int,
@@ -1360,6 +1441,31 @@ def update_transaction(
             detail="Access denied to the account associated with this transaction.",
         )
 
+    update_data = transaction_update.model_dump(exclude_unset=True)
+    # Not a column: the side comes from credit/debit.
+    update_data.pop("type", None)
+    # An explicit null on a NOT NULL column means "leave unchanged".
+    for key in ("account_id", "credit", "debit", "date", "is_split", "is_asset_transaction"):
+        if key in update_data and update_data[key] is None:
+            del update_data[key]
+    for key in ("credit", "debit"):
+        if key in update_data:
+            update_data[key] = _money(update_data[key])
+
+    new_splits = None  # None: leave the stored splits alone
+    if transaction_update.splits is not None:
+        new_splits = [
+            {
+                "category_id": s.category_id,
+                "credit": _money(s.credit or 0),
+                "debit": _money(s.debit or 0),
+                "notes": s.notes,
+            }
+            for s in transaction_update.splits
+        ]
+    # Validate before any change, including the balance reversal below.
+    new_splits = _check_update_final_state(db, db_transaction, update_data, new_splits)
+
     # Store the original transaction values (not as a Transaction object)
     original_credit = db_transaction.credit
     original_debit = db_transaction.debit
@@ -1377,7 +1483,6 @@ def update_transaction(
     update_account_balance(db, temp_original, reverse=True)  # type: ignore[arg-type]  # type: ignore
 
     # Update transaction fields
-    update_data = transaction_update.dict(exclude_unset=True)
     # Reuse the ledger's existing spelling of store/location (see create_transaction).
     # The target account may change in this update, so use its ledger.
     target_account = account
@@ -1403,25 +1508,13 @@ def update_transaction(
             continue
         setattr(db_transaction, key, value)
 
-    # Handle splits
-    if "splits" in update_data and transaction_update.splits is not None:
-        # Delete existing splits
+    # Handle splits (already validated and quantised above)
+    if new_splits is not None:
         db.query(TransactionSplit).filter(
             TransactionSplit.transaction_id == transaction_id
         ).delete()
-
-        # Create new splits
-        for split_data in transaction_update.splits:
-            # Convert the split_data (Pydantic model) to a dictionary
-            split_dict = split_data.model_dump()
-            # Create a TransactionSplit instance
-            split = TransactionSplit(
-                transaction_id=transaction_id,
-                category_id=split_dict.get("category_id"),
-                credit=Decimal(str(split_dict.get("credit", 0))),
-                debit=Decimal(str(split_dict.get("debit", 0))),
-                notes=split_dict.get("notes")
-            )
+        for part in new_splits:
+            split = TransactionSplit(transaction_id=transaction_id, **part)
             db.add(split)
 
     # Handle tags

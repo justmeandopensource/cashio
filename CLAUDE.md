@@ -75,6 +75,15 @@ The 10 feature domains are: `user`, `ledger`, `account`, `transaction`, `categor
 - `TransferUpdate.source_amount` excludes the fee. If the transfer has a fee and the PUT leaves `fee_amount` out, it is refused with 400 before anything is written. Older API clients sent the fee-inclusive debit as `source_amount` with no fee, which dropped the fee and over-credited the destination. An explicit `null` or `0` removes the fee.
 - Transfer amounts are quantised to 2 decimals with `_money` before any arithmetic, so the debit always equals the sum of its splits.
 
+**Split transactions** (`repositories/transaction_crud.py`): account balances come from the parent's `credit`/`debit`, but insights and reports read the split rows when `is_split` is true. So a split's credits and debits must each add up to the parent's.
+- `create_transaction` checks the side that matches the type.
+- `update_transaction` calls `_check_update_final_state` before writing anything, including the balance reversal. It checks the row as it will be after the update: incoming fields over the stored ones, incoming splits or else the stored ones.
+  - Exactly one of `credit`/`debit` must be > 0.
+  - A split row needs at least one split, and the split credit and debit sums must equal the parent's on both sides, compared after `_money`. Otherwise it returns 400.
+  - Splits sent for a row that stays non-split get a 400. Sending `is_split: false` deletes the stored split rows.
+  - Requests that touch none of `credit`, `debit`, `is_split` or `splits` skip the split check, so notes, tag and account edits keep working. Transfer and MF legs skip it too, because they have their own split shapes.
+  - `TransactionUpdate` and `TransactionSplitUpdate` reject negative amounts, and credit and debit both set, with 422. An explicit `null` on a NOT NULL field means leave it unchanged.
+
 Database tables are auto-created from SQLAlchemy models on startup. SQL migrations are not yet set up: there is no `backend/migrations/` directory, so `run_migrations.py` logs `migrations_dir_not_found` and exits without doing anything.
 
 ### Frontend (React + TypeScript, feature-based)

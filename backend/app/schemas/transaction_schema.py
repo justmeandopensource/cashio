@@ -84,11 +84,26 @@ class TransactionCreate(BaseModel):
         return self
 
 
+def _check_update_amounts(credit, debit, what: str) -> None:
+    """Shared rule for partial updates: an omitted amount counts as 0 here."""
+    credit = credit or Decimal("0")
+    debit = debit or Decimal("0")
+    if credit < 0 or debit < 0:
+        raise ValueError("credit and debit must be non-negative")
+    if credit > 0 and debit > 0:
+        raise ValueError(f"credit and debit cannot both be set on the same {what}")
+
+
 class TransactionSplitUpdate(BaseModel):
     category_id: Optional[int] = None
     credit: Optional[JsonDecimal] = None
     debit: Optional[JsonDecimal] = None
     notes: Optional[str] = None
+
+    @model_validator(mode="after")
+    def validate_credit_debit(self):
+        _check_update_amounts(self.credit, self.debit, "split")
+        return self
 
 
 class TransactionUpdate(BaseModel):
@@ -105,6 +120,13 @@ class TransactionUpdate(BaseModel):
     is_asset_transaction: Optional[bool] = None
     splits: Optional[List[TransactionSplitUpdate]] = None
     tags: Optional[List[TagCreate]] = None
+
+    @model_validator(mode="after")
+    def validate_credit_debit(self):
+        # Both 0 is left to the final-state check: a partial update can't
+        # know the stored side here.
+        _check_update_amounts(self.credit, self.debit, "transaction")
+        return self
 
 
 class Transaction(BaseModel, str_strip_whitespace=True):
