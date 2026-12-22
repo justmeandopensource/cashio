@@ -6,6 +6,7 @@ Cashio is a full-stack personal finance management application supporting multi-
 
 ## Authentication & User Management
 - Register, login, and logout with JWT-based sessions
+- Registration is closed once a user exists (403), unless `REGISTRATION_ENABLED=true`; the login page hides the sign-up link when closed
 - Update profile (name, email) and change password
 
 ---
@@ -104,8 +105,8 @@ Cashio is a full-stack personal finance management application supporting multi-
 
 ## Profile & System
 - Update name, email; change password
-- **Database backup:** create, list, download, delete, and upload backups
-- **Database restore:** restore from any saved backup file (runs as background task)
+- **Database backup:** create, list, download, delete, and upload backups (browser login only; API tokens get 401)
+- **Database restore:** restore from any saved backup file (runs as background task; browser login only)
 - View API and system version info
 
 ---

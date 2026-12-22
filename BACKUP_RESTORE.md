@@ -2,7 +2,7 @@
 
 ## Off-Host Backups (Backblaze B2)
 
-The backups described below stay on the Cashio host, in the `backups_data` Docker volume. They do not survive losing the host. Nothing creates them on a schedule: they are made on demand, from the UI, the CLI or the API. Scheduled backups are off-host only.
+The backups described below stay on the Cashio host, in the `backups_data` Docker volume. They do not survive losing the host. Nothing creates them on a schedule: they are made on demand, from the UI or the CLI. The `/api/system/*` backup and restore API needs a browser login (JWT); API tokens get 401. Scheduled backups are off-host only.
 
 Separately, a host-level systemd job copies the database off the host every night:
 - encrypted with age;

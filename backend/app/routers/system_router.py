@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.version import __version__
 from app.database.connection import SessionLocal
-from app.security.user_security import get_current_user
+from app.security.user_security import get_current_user, get_current_user_jwt
 from app.schemas.user_schema import User
 from app.repositories.settings import settings
 from app.services.auto_nav_update_service import (
@@ -225,10 +225,15 @@ async def get_sysinfo():
         "python_version": platform.python_version(),
     }
 
+# --- Backup and restore ---
+# Browser login only (get_current_user_jwt): a leaked API token must not be able
+# to download a full dump, or upload and restore arbitrary SQL. The nav-update
+# endpoints below stay on get_current_user.
+
 @system_router.post("/system/upload-backup", tags=["system"])
 async def upload_backup_file(
     file: UploadFile = File(...),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user_jwt)
 ):
     """
     Uploads a database backup file to the server.
@@ -264,7 +269,7 @@ async def upload_backup_file(
 @system_router.post("/system/backup", status_code=status.HTTP_202_ACCEPTED, tags=["system"])
 async def create_backup(
     background_tasks: BackgroundTasks,
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user_jwt)
 ):
     """
     Triggers a database backup task to run in the background.
@@ -287,7 +292,7 @@ async def create_backup(
 
 
 @system_router.get("/system/backups", response_model=List[str], tags=["system"])
-async def list_backups(current_user: User = Depends(get_current_user)):
+async def list_backups(current_user: User = Depends(get_current_user_jwt)):
     """
     Lists all available backup files.
     """
@@ -306,7 +311,7 @@ async def list_backups(current_user: User = Depends(get_current_user)):
 async def restore_from_backup(
     filename: str,
     background_tasks: BackgroundTasks,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_jwt),
     force: bool = False,
 ):
     """
@@ -340,7 +345,7 @@ async def restore_from_backup(
 @system_router.delete("/system/backups/{filename}", status_code=status.HTTP_200_OK, tags=["system"])
 async def delete_backup(
     filename: str,
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user_jwt)
 ):
     """
     Deletes a specific backup file.
@@ -363,7 +368,7 @@ async def delete_backup(
 @system_router.get("/system/download-backup/{filename}", tags=["system"])
 async def download_backup(
     filename: str,
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user_jwt)
 ):
     """
     Downloads a specific backup file.
@@ -381,7 +386,7 @@ async def download_backup(
 
 @system_router.get("/system/restore-status", response_model=RestoreState, tags=["system"])
 async def get_restore_status(
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user_jwt)
 ):
     """
     Returns the current restore status.
@@ -391,7 +396,7 @@ async def get_restore_status(
 
 @system_router.post("/system/restore-status/reset", tags=["system"])
 async def reset_restore_status(
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user_jwt)
 ):
     """
     Resets the restore status back to idle.
@@ -403,7 +408,7 @@ async def reset_restore_status(
 
 @system_router.post("/system/verify-backup", tags=["system"])
 async def verify_backup(
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user_jwt)
 ):
     """
     Verify backup prerequisites: disk space, container reachable, tool versions.
