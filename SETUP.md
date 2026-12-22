@@ -88,12 +88,20 @@ POSTGRES_PORT=5432
 ALLOWED_ORIGINS=["http://cashio.test"]
 
 # JWT — generate a secure key with: openssl rand -hex 32
+# Required. The backend refuses to start if it is empty or a known placeholder.
 SECRET_KEY=replace-with-a-long-random-string
 ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=300
 
 # API base URL baked into the frontend at build time
 VITE_CASHIO_API_BASE_URL=http://cashio.test:8000
+
+# Optional. Address Docker Compose publishes ports 80 and 8000 on (default 127.0.0.1)
+# CASHIO_BIND_ADDR=127.0.0.1
+
+# Optional. Allow POST /user/create once a user exists (default false).
+# The first user can always register while the users table is empty.
+# REGISTRATION_ENABLED=false
 ```
 
 **Generating a secure SECRET_KEY:**
@@ -102,7 +110,14 @@ VITE_CASHIO_API_BASE_URL=http://cashio.test:8000
 openssl rand -hex 32
 ```
 
-Copy the output and replace `replace-with-a-long-random-string` in `.env`.
+Copy the output and replace `replace-with-a-long-random-string` in `.env`. The backend will not start until you do.
+
+**Binding to a private address:** Compose publishes the backend (8000) and frontend (80) on `CASHIO_BIND_ADDR`, which defaults to `127.0.0.1`. To reach Cashio from other devices over a private network such as Tailscale, set it to that interface's address (for example the host's Tailscale IP). If the address may not exist yet when Docker starts (Tailscale comes up after Docker at boot), allow binding to it in advance:
+
+```bash
+echo 'net.ipv4.ip_nonlocal_bind = 1' | sudo tee /etc/sysctl.d/90-nonlocal-bind.conf
+sudo sysctl --system
+```
 
 ---
 
@@ -120,7 +135,7 @@ All three services (database, backend, frontend) run in Docker containers. Hot-r
 ./cashio-stack start all
 
 # Open in browser
-open http://cashio.test:3000
+open http://cashio.test
 ```
 
 ### Option B — Local dev mode (recommended for development)

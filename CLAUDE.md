@@ -94,9 +94,11 @@ frontend/src/
 
 Protected routes require JWT; the axios instance injects the bearer token from Zustand store automatically.
 
+**Auth dependencies** (`security/user_security.py`): `get_current_user` accepts a bearer JWT or an `X-API-Key` API token and guards the data endpoints. `get_current_user_jwt` accepts a browser login only and guards API-token management and every backup/restore endpoint in `system_router.py` (nav-update stays on `get_current_user`). `POST /user/create` returns 403 unless `REGISTRATION_ENABLED=true` or no user exists yet; `GET /user/registration-status` tells the login page whether to show the sign-up link.
+
 ### Infrastructure
 
-- Docker Compose runs three services: `db` (PostgreSQL), `backend` (port 8000), `frontend` (Nginx, port 3000).
+- Docker Compose runs three services: `db` (PostgreSQL, 127.0.0.1:5432), `backend` (port 8000), `frontend` (Nginx, port 80). Ports 8000 and 80 are published on `CASHIO_BIND_ADDR` (default `127.0.0.1`); production sets it to the host's Tailscale IP and enables `net.ipv4.ip_nonlocal_bind` so the bind does not depend on Tailscale being up first.
 - In local dev mode, only `db` runs in Docker; backend and frontend run as native processes.
 - Off-host backups live in `ops/offsite-backup/`, outside Docker Compose:
   - host systemd timers, a stdlib-only Python script and age encryption;
@@ -114,8 +116,10 @@ Required `.env` at repo root (used by both Docker Compose and local dev):
 ```
 POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, POSTGRES_HOST, POSTGRES_PORT
 ALLOWED_ORIGINS   # JSON array of allowed CORS origins
-SECRET_KEY, ALGORITHM, ACCESS_TOKEN_EXPIRE_MINUTES
+SECRET_KEY, ALGORITHM, ACCESS_TOKEN_EXPIRE_MINUTES   # SECRET_KEY required; placeholders refused at startup
 VITE_CASHIO_API_BASE_URL  # e.g. http://localhost:8000
+CASHIO_BIND_ADDR          # optional, compose port bind address (default 127.0.0.1)
+REGISTRATION_ENABLED      # optional, default false (first user can always register)
 ```
 
 Set `POSTGRES_HOST=db` for Docker, `localhost` for local dev.

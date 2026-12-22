@@ -21,7 +21,7 @@ services:
       - POSTGRES_HOST=db
       - BACKUP_DIR=/app/backups
     ports:
-      - "8000:8000"
+      - "${CASHIO_BIND_ADDR:-127.0.0.1}:8000:8000"
     volumes:
       - .env:/app/.env
       - backups_data:/app/backups
@@ -37,7 +37,7 @@ services:
         VITE_CASHIO_API_BASE_URL: ${VITE_CASHIO_API_BASE_URL}
     container_name: frontend
     ports:
-      - "80:80"
+      - "${CASHIO_BIND_ADDR:-127.0.0.1}:80:80"
     environment:
       - DOMAIN=${DOMAIN}
       - VITE_CASHIO_API_BASE_URL=${VITE_CASHIO_API_BASE_URL}
