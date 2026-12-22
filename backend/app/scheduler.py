@@ -11,12 +11,21 @@ import structlog
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
+from app.maintenance import maintenance
 from app.repositories.settings import settings
 from app.services.auto_nav_update_service import run_daily_nav_update
 
 logger = structlog.get_logger()
 
 scheduler = AsyncIOScheduler()
+
+
+async def _scheduled_nav_update() -> None:
+    """Run the daily NAV update unless a database restore is in progress."""
+    if maintenance.active:
+        logger.warning("nav_update_skipped", reason="database restore in progress")
+        return
+    await run_daily_nav_update()
 
 
 def start_scheduler() -> None:
@@ -57,7 +66,7 @@ def start_scheduler() -> None:
 
     trigger = CronTrigger(hour=hour, minute=minute, timezone=tz)
     scheduler.add_job(
-        run_daily_nav_update,
+        _scheduled_nav_update,
         trigger=trigger,
         id="daily_nav_update",
         misfire_grace_time=900,

@@ -13,6 +13,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.database.connection import Base, engine
 from app.logging_config import configure_logging
+from app.maintenance import MaintenanceGateMiddleware
 from app.models import model
 from app.rate_limit import limiter
 from app.repositories.settings import settings
@@ -72,6 +73,8 @@ app = FastAPI(version=__version__, lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
+# Added first, so it runs innermost: its 503s are logged and get CORS headers.
+app.add_middleware(MaintenanceGateMiddleware)
 app.add_middleware(RequestLoggingMiddleware)
 app.add_middleware(
     CORSMiddleware,
