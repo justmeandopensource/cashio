@@ -79,10 +79,11 @@ export const uploadBackup = async (file: File): Promise<{ message: string; filen
 };
 
 export interface RestoreStatus {
-  state: "idle" | "backing_up" | "restoring" | "restore_complete" | "restore_failed";
+  state: "idle" | "backing_up" | "backup_failed" | "restoring" | "restore_complete" | "restore_failed";
   message: string;
   filename: string | null;
   error: string | null;
+  pre_restore_backup?: string | null;
 }
 
 export const getRestoreStatus = async (): Promise<RestoreStatus> => {

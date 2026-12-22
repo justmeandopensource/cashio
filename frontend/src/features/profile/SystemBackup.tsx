@@ -228,6 +228,7 @@ const SystemBackup: React.FC = () => {
           if (status.state === "restore_complete" || status.state === "restore_failed") {
             clearInterval(intervalId);
             setIsRestoring(false);
+            queryClient.invalidateQueries({ queryKey: ["backups"] });
           }
         } catch {
           // Ignore polling errors during restore — server may be restarting
@@ -970,6 +971,11 @@ const SystemBackup: React.FC = () => {
                     Database restored successfully. Your session has expired. Please log in with your
                     credentials.
                   </Text>
+                  {restoreStatus?.pre_restore_backup && (
+                    <Text color={subtitleColor} fontSize="xs" maxW="sm">
+                      Previous data was saved as {restoreStatus.pre_restore_backup}.
+                    </Text>
+                  )}
                   <Button
                     colorPalette="brand"
                     size="lg"
