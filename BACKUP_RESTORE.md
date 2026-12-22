@@ -29,11 +29,33 @@ All backups use **`.sql.gz`** — plain SQL compressed with gzip.
 
 1. Go to **Profile → Database Backups**.
 2. Select a backup file and click the **Restore** button.
-3. Confirm the destructive operation.
-4. When restore completes, a modal appears with **"Go to Login"**.
-5. Your session has expired — log in with your credentials.
+3. Confirm the operation.
+4. When restore completes, a modal appears with **"Go to Login"** and the name of the pre-restore backup.
+5. Log in again with your credentials.
 
-> ⚠️ Restore overwrites all current data. The safety check requires at least one other backup file to exist (use `?force=true` in the API or the CLI tool to bypass).
+### How a UI/API restore works
+
+The restore never touches the current database until the backup has loaded and checked out:
+
+1. **Read and check the file.** It must be valid gzip, end with pg_dump's `-- PostgreSQL database dump complete` marker (so a truncated file is refused), and contain no `\connect` (dumps made with `pg_dump --create` or `pg_dumpall` are refused).
+2. **Load into a scratch database** `<db>_restore_<timestamp>` with `psql -v ON_ERROR_STOP=1 --single-transaction`. Any SQL error stops the load.
+3. **Validate the scratch copy:** the core tables exist, every column the current code expects exists in the tables present, and there is at least one user.
+4. **Back up the current database** to `cashio_backup_<timestamp>_pre-restore.sql.gz` in the backups list. If this fails, the restore stops.
+5. **Swap by rename** in one transaction: the current database becomes `<db>_old_<timestamp>` and the scratch database takes its name.
+
+If any step before the swap fails, the scratch database is dropped, the status shows **Restore failed** with the reason, and the current data is unchanged. While a restore runs, every other request gets **503** (the status endpoint excepted), the nightly NAV update is skipped, and a second backup or restore gets **409**. The swap itself takes a few seconds.
+
+The replaced database is kept as `<db>_old_<timestamp>` until the next successful restore, which drops it. To undo a restore quickly, either restore the `_pre-restore` backup from the UI, or rename back:
+
+```bash
+docker compose stop backend
+docker exec db psql -U "$POSTGRES_USER" -d postgres -1 \
+  -c 'ALTER DATABASE "<db>" RENAME TO "<db>_bad"' \
+  -c 'ALTER DATABASE "<db>_old_<timestamp>" RENAME TO "<db>"'
+docker compose start backend
+```
+
+The pre-restore backups are ordinary backup files; delete them from the list when no longer needed.
 
 ## CLI Usage
 
@@ -46,6 +68,8 @@ The `./cashio-backup` wrapper routes all commands through the PostgreSQL contain
 ./cashio-backup delete <file>       Delete a backup
 ./cashio-backup verify              Check system prerequisites
 ```
+
+> ⚠️ `./cashio-backup restore` does **not** use the safe flow above yet: it drops the database before loading the dump, takes no pre-restore backup, and a broken dump leaves a partial database. Prefer the UI restore whenever the backend is running, and take a backup first.
 
 ### Disaster Recovery
 
@@ -67,7 +91,7 @@ After a successful restore:
 
 ## Version Portability
 
-Because backups use plain SQL (`pg_dump -F p`), they work across PostgreSQL versions. You can back up from PostgreSQL 16 and restore to PostgreSQL 18, or vice versa.
+Because backups use plain SQL (`pg_dump -F p`), they restore onto the same or a newer PostgreSQL version: you can back up from PostgreSQL 16 and restore to PostgreSQL 18. A dump made by a newer major version may use syntax an older server rejects; the UI restore then fails cleanly and leaves the current data unchanged.
 
 ## No Host Binaries Needed
 

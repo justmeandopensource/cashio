@@ -219,5 +219,5 @@ systemctl list-timers 'cashio-offsite-*'
    age -d -i /tmp/age.key cashio_<stamp>.sql.gz.age > cashio_<stamp>.sql.gz && rm /tmp/age.key
    ```
 3. The result is the same `.sql.gz` format the backend writes. Restore it either way:
-   - Upload it in the Cashio UI (Profile → Database Backups) and restore from there.
-   - Or put it in the CLI's backup directory (`backups/` at the repo root, or `BACKUP_DIR` from `.env`) and run `./cashio-backup restore <file>` (see `BACKUP_RESTORE.md`).
+   - Upload it in the Cashio UI (Profile → Database Backups) and restore from there. This is the safe path: it validates the dump in a scratch database and saves the current data first.
+   - Or, if the backend cannot run, put it in the CLI's backup directory (`backups/` at the repo root, or `BACKUP_DIR` from `.env`) and run `./cashio-backup restore <file>` (see `BACKUP_RESTORE.md`).

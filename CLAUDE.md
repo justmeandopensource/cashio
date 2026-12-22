@@ -96,6 +96,8 @@ Protected routes require JWT; the axios instance injects the bearer token from Z
 
 **Auth dependencies** (`security/user_security.py`): `get_current_user` accepts a bearer JWT or an `X-API-Key` API token and guards the data endpoints. `get_current_user_jwt` accepts a browser login only and guards API-token management and every backup/restore endpoint in `system_router.py` (nav-update stays on `get_current_user`). `POST /user/create` returns 403 unless `REGISTRATION_ENABLED=true` or no user exists yet; `GET /user/registration-status` tells the login page whether to show the sign-up link.
 
+**Restore** (`system_router.run_restore`, worker thread): read and check the dump, load it into `<db>_restore_<ts>` with `ON_ERROR_STOP` and `--single-transaction`, validate it against `Base.metadata`, dump the live database to `*_pre-restore.sql.gz`, then swap by rename (live becomes `<db>_old_<ts>`, one kept). `app/maintenance.py` gates every request with 503 during a restore (the status endpoint excepted) and the scheduler skips the NAV job. A module-level lock allows one backup or restore at a time. All of this is in-process, so the backend must stay a single process. Restore code must not hold a `get_db` session across the swap: the restore endpoint closes its session before starting the worker, because FastAPI would otherwise close it only after the response.
+
 ### Infrastructure
 
 - Docker Compose runs three services: `db` (PostgreSQL, 127.0.0.1:5432), `backend` (port 8000), `frontend` (Nginx, port 80). Ports 8000 and 80 are published on `CASHIO_BIND_ADDR` (default `127.0.0.1`); production sets it to the host's Tailscale IP and enables `net.ipv4.ip_nonlocal_bind` so the bind does not depend on Tailscale being up first.

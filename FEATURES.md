@@ -106,7 +106,7 @@ Cashio is a full-stack personal finance management application supporting multi-
 ## Profile & System
 - Update name, email; change password
 - **Database backup:** create, list, download, delete, and upload backups (browser login only; API tokens get 401)
-- **Database restore:** restore from any saved backup file (runs as background task; browser login only)
+- **Database restore:** restore from any saved backup file (browser login only). The backup is loaded and validated in a scratch database, the current data is saved as a `_pre-restore` backup, then the databases are swapped by rename; a failed restore leaves the current data unchanged
 - View API and system version info
 
 ---
