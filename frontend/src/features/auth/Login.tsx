@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, FormEvent } from "react";
 import { useColorModeValue } from "../../components/ui/color-mode";
 import { useNavigate } from "react-router-dom";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { AxiosError, AxiosResponse } from "axios";
 import { Box, Flex } from "@chakra-ui/react";
 import LoginForm from "@features/auth/components/LoginForm";
@@ -29,6 +29,14 @@ const Login: React.FC = () => {
     setRefreshToken(null);
     usernameInputRef.current?.focus();
   }, []);
+
+  // The server closes registration once a user exists, unless REGISTRATION_ENABLED is set.
+  const { data: registrationOpen = false } = useQuery<boolean>({
+    queryKey: ["registration-status"],
+    queryFn: async () =>
+      (await api.get("/user/registration-status")).data.registration_open === true,
+    retry: false,
+  });
 
   const loginMutation = useMutation({
     mutationFn: (formDetails: URLSearchParams) =>
@@ -113,6 +121,7 @@ const Login: React.FC = () => {
         setPassword={setPassword}
         usernameInputRef={usernameInputRef}
         isLoading={loginMutation.isPending}
+        registrationOpen={registrationOpen}
         maxW="400px"
         w="100%"
       />

@@ -49,11 +49,11 @@
               echo "POSTGRES_HOST=localhost" >> .env
               echo "POSTGRES_PORT=5432" >> .env
               echo 'ALLOWED_ORIGINS=["http://cashio.test"]' >> .env
-              echo "SECRET_KEY=replace-with-a-long-random-string" >> .env
+              echo "SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_hex(32))')" >> .env
               echo "ALGORITHM=HS256" >> .env
               echo "ACCESS_TOKEN_EXPIRE_MINUTES=300" >> .env
               echo "VITE_CASHIO_API_BASE_URL=http://cashio.test:8000" >> .env
-              echo "[cashio] Created .env - edit SECRET_KEY and passwords before starting"
+              echo "[cashio] Created .env - edit passwords before starting"
             fi
 
             # Set up Python virtual environment if missing

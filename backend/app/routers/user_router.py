@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.database.connection import get_db
 from app.rate_limit import limiter
 from app.repositories import user_crud
+from app.repositories.settings import settings
 from app.schemas import general_schema, user_schema
 from app.security.user_security import (
     authenticate_user,
@@ -26,11 +27,28 @@ from app.security.user_security import (
 user_router = APIRouter(prefix="/user")
 
 
+def _registration_open(db: Session) -> bool:
+    """Open when REGISTRATION_ENABLED is set, or while no user exists (first-run bootstrap)."""
+    return settings.REGISTRATION_ENABLED or not user_crud.any_user_exists(db)
+
+
+@user_router.get("/registration-status", tags=["users"])
+@limiter.limit("30/minute")
+def registration_status(request: Request, db: Session = Depends(get_db)):
+    return {"registration_open": _registration_open(db)}
+
+
 @user_router.post(
     "/create", response_model=general_schema.RegisterResponse, tags=["users"]
 )
 @limiter.limit("10/minute")
 def create_user(request: Request, user: user_schema.UserCreate, db: Session = Depends(get_db)):
+    # Checked before the username lookup, so a closed server does not reveal usernames.
+    if not _registration_open(db):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Registration is disabled on this server.",
+        )
     db_user = user_crud.get_user_by_username(db=db, username=user.username)
     if db_user:
         raise HTTPException(

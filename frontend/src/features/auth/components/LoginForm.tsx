@@ -28,6 +28,7 @@ interface LoginFormProps {
   setPassword: (value: string) => void;
   usernameInputRef: React.RefObject<HTMLInputElement>;
   isLoading?: boolean;
+  registrationOpen?: boolean;
   maxW?: string;
   w?: string;
 }
@@ -45,6 +46,7 @@ const LoginForm: React.FC<LoginFormProps> = ({
   setPassword,
   usernameInputRef,
   isLoading,
+  registrationOpen = false,
 }) => {
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [touched, setTouched] = useState<TouchedState>({
@@ -296,27 +298,29 @@ const LoginForm: React.FC<LoginFormProps> = ({
                               </Button>
             </MotionBox>
 
-            <MotionBox
-              textAlign="center"
-              py={2}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.4, delay: 0.45 }}
-            >
-              <Text fontSize="sm" color={tertiaryTextColor}>
-                New to Cashio?{" "}
-                <RouterLink to="/register">
-                  <Text
-                    as="span"
-                    color="brand.500"
-                    fontWeight="bold"
-                    _hover={{ color: "brand.600" }}
-                  >
-                    Create an account
-                  </Text>
-                </RouterLink>
-              </Text>
-            </MotionBox>
+            {registrationOpen && (
+              <MotionBox
+                textAlign="center"
+                py={2}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.4, delay: 0.45 }}
+              >
+                <Text fontSize="sm" color={tertiaryTextColor}>
+                  New to Cashio?{" "}
+                  <RouterLink to="/register">
+                    <Text
+                      as="span"
+                      color="brand.500"
+                      fontWeight="bold"
+                      _hover={{ color: "brand.600" }}
+                    >
+                      Create an account
+                    </Text>
+                  </RouterLink>
+                </Text>
+              </MotionBox>
+            )}
           </VStack>
         </Box>
       </Box>

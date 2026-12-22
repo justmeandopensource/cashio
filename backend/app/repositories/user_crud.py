@@ -6,6 +6,10 @@ from app.schemas.user_schema import UserCreate
 from app.security.user_security import hash_password
 
 
+def any_user_exists(db: Session) -> bool:
+    return db.query(User.user_id).first() is not None
+
+
 def get_user_by_username(db: Session, username: str):
     return db.query(User).filter(User.username == username).first()
 
