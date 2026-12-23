@@ -5,14 +5,32 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy import func
 from fastapi import HTTPException, status
 
-from app.models.model import MutualFund
+from app.models.model import Amc, MutualFund
 from app.schemas import mutual_funds_schema
+
+
+def _refuse_foreign_amc(db: Session, ledger_id: int, amc_id) -> None:
+    """400 unless amc_id is an AMC in this ledger. Writes nothing."""
+    found = (
+        db.query(Amc.amc_id)
+        .filter(Amc.amc_id == amc_id, Amc.ledger_id == ledger_id)
+        .first()
+    )
+    if found is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Invalid amc_id {amc_id}: AMC not found in this ledger. "
+                "Nothing was changed."
+            ),
+        )
 
 
 def create_mutual_fund(
     db: Session, ledger_id: int, fund: mutual_funds_schema.MutualFundCreate
 ) -> MutualFund:
-    """Create a new mutual fund for a ledger."""
+    """Create a new mutual fund for a ledger. The AMC must be in the same ledger."""
+    _refuse_foreign_amc(db, ledger_id, fund.amc_id)
     try:
         db_fund = MutualFund(
             ledger_id=ledger_id,
@@ -67,6 +85,9 @@ def update_mutual_fund(
     update_data = fund_update.model_dump(exclude_unset=True)
     if not update_data:
         return db_fund
+    new_amc = update_data.get("amc_id")
+    if new_amc is not None and new_amc != db_fund.amc_id:
+        _refuse_foreign_amc(db, db_fund.ledger_id, new_amc)  # type: ignore[arg-type]
 
     try:
         for field, value in update_data.items():

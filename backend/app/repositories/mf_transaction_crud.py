@@ -22,6 +22,28 @@ def create_mf_transaction(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Mutual fund not found"
         )
+    # Only the switch endpoint links rows, after creating both sides (and it
+    # checks both funds are in the ledger). A client-supplied link could point
+    # into another ledger, and deleting this row would then delete that one.
+    if transaction_data.linked_transaction_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "linked_transaction_id cannot be set; switches are linked by "
+                f"POST /ledger/{ledger_id}/mf-transaction/switch. Nothing was changed."
+            ),
+        )
+    if (
+        transaction_data.transaction_type in ("buy", "sell")
+        and transaction_data.target_fund_id is not None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "target_fund_id is only for switches; use "
+                f"POST /ledger/{ledger_id}/mf-transaction/switch. Nothing was changed."
+            ),
+        )
 
     total_amount = Decimal("0")
     financial_transaction_id = None
@@ -493,7 +515,15 @@ def delete_mf_transaction(db: Session, mf_transaction_id: int) -> None:
     # If it's a switch transaction, delete the linked transaction as well
     if db_transaction.linked_transaction_id:  # type: ignore
         # Find the linked transaction using the linked_transaction_id from the current transaction
-        linked_transaction = db.query(MfTransaction).filter(MfTransaction.mf_transaction_id == db_transaction.linked_transaction_id).first()
+        # Same ledger only, so a link into another ledger can never delete there.
+        linked_transaction = (
+            db.query(MfTransaction)
+            .filter(
+                MfTransaction.mf_transaction_id == db_transaction.linked_transaction_id,
+                MfTransaction.ledger_id == db_transaction.ledger_id,
+            )
+            .first()
+        )
         if linked_transaction:
             # To avoid recursion depth issues and ensure proper reversal, we'll delete the linked transaction directly here
             # instead of recursively calling delete_mf_transaction. This ensures the fund balances are reversed once.
