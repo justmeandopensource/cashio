@@ -7,7 +7,8 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, contains_eager, joinedload
 
-from app.models.model import (Account, Category, Ledger, Tag, Transaction,
+from app.models.model import (Account, AssetTransaction, Category, Ledger,
+                              MfTransaction, Tag, Transaction,
                               TransactionSplit, TransactionTag)
 from app.schemas.transaction_schema import (TransactionCreate,
                                             TransactionSplitResponse,
@@ -94,15 +95,130 @@ def get_transactions_for_account_id(
     return formatted_transactions, total
 
 
-def get_transaction_by_id(db: Session, transaction_id: int):
-    transaction = (
+TRANSACTION_NOT_IN_LEDGER = "Transaction not found in this ledger"
+
+
+def _query_transaction_in_ledger(
+    db: Session, transaction_id: int, ledger_id: int, user_id: int
+):
+    return (
         db.query(Transaction)
+        .join(Account, Transaction.account_id == Account.account_id)
+        .join(Ledger, Account.ledger_id == Ledger.ledger_id)
+        .filter(
+            Transaction.transaction_id == transaction_id,
+            Account.ledger_id == ledger_id,
+            Ledger.user_id == user_id,
+        )
+    )
+
+
+def get_transaction_in_ledger(
+    db: Session, transaction_id: int, ledger_id: int, user_id: int
+) -> Transaction:
+    """The transaction if its account is in this ledger and the ledger is the
+    user's, else 404.
+
+    Missing, other-ledger and other-user rows get the same answer, so an id
+    from elsewhere reveals nothing.
+    """
+    transaction = _query_transaction_in_ledger(
+        db, transaction_id, ledger_id, user_id
+    ).first()
+    if transaction is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=TRANSACTION_NOT_IN_LEDGER
+        )
+    return transaction
+
+
+def get_transaction_by_id(
+    db: Session, transaction_id: int, ledger_id: int, user_id: int
+):
+    """The transaction with category and tags loaded, or None when it is not
+    in this ledger of this user."""
+    return (
+        _query_transaction_in_ledger(db, transaction_id, ledger_id, user_id)
         .options(joinedload(Transaction.category), joinedload(Transaction.tags))
-        .filter(Transaction.transaction_id == transaction_id)
         .first()
     )
 
-    return transaction
+
+def _mf_transaction_id_for_leg(db: Session, transaction_id: int) -> Optional[int]:
+    row = (
+        db.query(MfTransaction.mf_transaction_id)
+        .filter(
+            (MfTransaction.financial_transaction_id == transaction_id)
+            | (MfTransaction.linked_charge_transaction_id == transaction_id)
+        )
+        .first()
+    )
+    return row[0] if row else None
+
+
+def _asset_transaction_id_for_leg(db: Session, transaction_id: int) -> Optional[int]:
+    row = (
+        db.query(AssetTransaction.asset_transaction_id)
+        .filter(AssetTransaction.financial_transaction_id == transaction_id)
+        .first()
+    )
+    return row[0] if row else None
+
+
+def _refuse_fund_or_asset_leg(
+    db: Session, transaction: Transaction, ledger_id: int, action: str
+) -> None:
+    """400 for a mutual-fund or physical-asset leg: its amount, account and
+    date mirror the fund or asset record, which only its own endpoints keep
+    in step."""
+    tid = transaction.transaction_id
+    if transaction.is_mf_transaction:
+        mf_id = _mf_transaction_id_for_leg(db, tid)
+        target = (
+            f"/ledger/{ledger_id}/mf-transaction/{mf_id}"
+            if mf_id is not None
+            else f"/ledger/{ledger_id}/mf-transaction/{{mf_transaction_id}}"
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Transaction {tid} belongs to a mutual fund transaction and "
+                f"cannot be {action} on its own. Use PATCH {target} for notes, "
+                f"or DELETE {target} and enter it again. Nothing was changed."
+            ),
+        )
+    if transaction.is_asset_transaction:
+        asset_id = _asset_transaction_id_for_leg(db, tid)
+        target = (
+            f"/ledger/{ledger_id}/asset-transaction/{asset_id}"
+            if asset_id is not None
+            else f"/ledger/{ledger_id}/asset-transaction/{{asset_transaction_id}}"
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Transaction {tid} belongs to a physical asset transaction and "
+                f"cannot be {action} on its own. Use PATCH {target} for notes, "
+                f"or DELETE {target} and enter it again. Nothing was changed."
+            ),
+        )
+
+
+def _refuse_linked_leg(db: Session, transaction: Transaction, ledger_id: int) -> None:
+    """400 for any leg the generic update must not touch: transfer, mutual
+    fund or physical asset. Editing one leg alone leaves its partner rows
+    (the other leg, fee splits, fund or asset record) out of step."""
+    if transaction.is_transfer or transaction.transfer_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Transaction {transaction.transaction_id} is one leg of a "
+                "transfer and cannot be edited on its own. Use PUT "
+                f"/ledger/{ledger_id}/transfer/{transaction.transfer_id} so both "
+                "legs change together. Nothing was changed."
+            ),
+        )
+    _refuse_fund_or_asset_leg(db, transaction, ledger_id, "edited")
 
 
 
@@ -743,27 +859,13 @@ def update_transfer_transaction(
     return {"message": "Transfer updated successfully"}
 
 
-def delete_transaction(db: Session, transaction_id: int, user_id: int):
-    # Fetch the transaction
-    transaction = (
-        db.query(Transaction)
-        .filter(Transaction.transaction_id == transaction_id)
-        .first()
-    )
-    if not transaction:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found"
-        )
-
-    # Fetch the account associated with the transaction
-    account = (
-        db.query(Account).filter(Account.account_id == transaction.account_id).first()
-    )
-    if not account or account.ledger.user_id != user_id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Account not found or access denied",
-        )
+def delete_transaction(
+    db: Session, transaction_id: int, user_id: int, ledger_id: int
+):
+    transaction = get_transaction_in_ledger(db, transaction_id, ledger_id, user_id)
+    # Fund and asset legs used to fail on the foreign key with an opaque 409.
+    if not transaction.is_transfer:
+        _refuse_fund_or_asset_leg(db, transaction, ledger_id, "deleted")
 
     # If it's a transfer transaction, fetch the associated transaction
     if transaction.is_transfer is True:
@@ -1417,29 +1519,21 @@ def update_transaction(
     transaction_id: int,
     transaction_update: TransactionUpdate,
     user_id: int,
+    ledger_id: int,
 ):
-    # Fetch the existing transaction
-    db_transaction = (
-        db.query(Transaction)
-        .filter(Transaction.transaction_id == transaction_id)
-        .first()
-    )
-    if not db_transaction:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found"
-        )
+    """Update an income or expense transaction in this ledger.
 
-    # Verify that the user has access to the account associated with the transaction
-    account = (
-        db.query(Account)
-        .filter(Account.account_id == db_transaction.account_id)
-        .first()
-    )
-    if not account or account.ledger.user_id != user_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied to the account associated with this transaction.",
-        )
+    Every check runs before any write, including the balance reversal:
+    - the transaction must be in the path ledger of this user (else 404);
+    - transfer, mutual-fund and physical-asset legs are refused (400), since
+      their partner rows would fall out of step; they have their own endpoints;
+    - `is_asset_transaction` cannot be changed (400; the same value is ignored);
+    - a new `account_id` must be an account in the same ledger (400);
+    - the final state must pass `_check_update_final_state`.
+    """
+    db_transaction = get_transaction_in_ledger(db, transaction_id, ledger_id, user_id)
+    _refuse_linked_leg(db, db_transaction, ledger_id)
+    account = db_transaction.account
 
     update_data = transaction_update.model_dump(exclude_unset=True)
     # Not a column: the side comes from credit/debit.
@@ -1451,6 +1545,42 @@ def update_transaction(
     for key in ("credit", "debit"):
         if key in update_data:
             update_data[key] = _money(update_data[key])
+
+    # Set only by physical-asset buy and sell; never written here.
+    if update_data.pop("is_asset_transaction", db_transaction.is_asset_transaction) != (
+        db_transaction.is_asset_transaction
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "is_asset_transaction cannot be changed; it is set by physical "
+                "asset buy and sell. Nothing was changed."
+            ),
+        )
+
+    # Moves stay inside the ledger: ledgers have their own currency and
+    # store/location spellings, and money between ledgers is a transfer.
+    target_account = account
+    if update_data.get("account_id") == account.account_id:
+        del update_data["account_id"]
+    elif "account_id" in update_data:
+        target_account = (
+            db.query(Account)
+            .filter(
+                Account.account_id == update_data["account_id"],
+                Account.ledger_id == ledger_id,
+            )
+            .first()
+        )
+        if target_account is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"account_id {update_data['account_id']} is not an account in "
+                    "this ledger. To move money to another ledger, use a transfer. "
+                    "Nothing was changed."
+                ),
+            )
 
     new_splits = None  # None: leave the stored splits alone
     if transaction_update.splits is not None:
@@ -1484,13 +1614,6 @@ def update_transaction(
 
     # Update transaction fields
     # Reuse the ledger's existing spelling of store/location (see create_transaction).
-    # The target account may change in this update, so use its ledger.
-    target_account = account
-    if update_data.get("account_id") not in (None, account.account_id):
-        target_account = (
-            db.query(Account).filter(Account.account_id == update_data["account_id"]).first()
-            or account
-        )
     if "store" in update_data:
         update_data["store"] = canonicalize_label(
             db, target_account.ledger_id, Transaction.store, update_data["store"]

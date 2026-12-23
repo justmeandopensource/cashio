@@ -81,8 +81,15 @@ The 10 feature domains are: `user`, `ledger`, `account`, `transaction`, `categor
   - Exactly one of `credit`/`debit` must be > 0.
   - A split row needs at least one split, and the split credit and debit sums must equal the parent's on both sides, compared after `_money`. Otherwise it returns 400.
   - Splits sent for a row that stays non-split get a 400. Sending `is_split: false` deletes the stored split rows.
-  - Requests that touch none of `credit`, `debit`, `is_split` or `splits` skip the split check, so notes, tag and account edits keep working. Transfer and MF legs skip it too, because they have their own split shapes.
+  - Requests that touch none of `credit`, `debit`, `is_split` or `splits` skip the split check, so notes, tag and account edits keep working.
   - `TransactionUpdate` and `TransactionSplitUpdate` reject negative amounts, and credit and debit both set, with 422. An explicit `null` on a NOT NULL field means leave it unchanged.
+
+**Generic transaction endpoints are for income and expense rows only** (`PUT`/`DELETE`/`GET /ledger/{ledger_id}/transaction/{id}` and `GET .../splits`):
+- The transaction must belong to an account in the path ledger, and the ledger to the caller. Otherwise 404 `Transaction not found in this ledger`, whether the row is missing, in another ledger or another user's (`get_transaction_in_ledger`).
+- `update_transaction` refuses transfer, mutual-fund and physical-asset legs with 400, whatever the body: editing one leg alone would leave the other leg, the fee splits or the fund/asset record out of step. The message names the endpoint to use (`PUT /ledger/{ledger_id}/transfer/{transfer_id}`, `PATCH`/`DELETE .../mf-transaction/{id}` or `.../asset-transaction/{id}`).
+- `delete_transaction` refuses mutual-fund and physical-asset legs with 400; transfer legs are deleted together.
+- A new `account_id` must be an account in the same ledger (400 otherwise; move money between ledgers with a transfer). `is_asset_transaction` cannot be changed (400); sending the stored value is ignored.
+- All checks run before any write. The `Transaction` response schema turns the UUID `transfer_id` into a string, so an endpoint returning the ORM row cannot fail after its commit.
 
 Database tables are auto-created from SQLAlchemy models on startup. SQL migrations are not yet set up: there is no `backend/migrations/` directory, so `run_migrations.py` logs `migrations_dir_not_found` and exits without doing anything.
 

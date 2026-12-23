@@ -59,10 +59,15 @@ def get_transaction_by_id(
     db: Session = Depends(get_db),
 ):
     transaction = transaction_crud.get_transaction_by_id(
-        db=db, transaction_id=transaction_id
+        db=db,
+        transaction_id=transaction_id,
+        ledger_id=ledger_id,
+        user_id=ledger.user_id,
     )
     if transaction is None:
-        raise HTTPException(status_code=404, detail="Transaction not found")
+        raise HTTPException(
+            status_code=404, detail=transaction_crud.TRANSACTION_NOT_IN_LEDGER
+        )
 
     return {
         "transaction_id": transaction.transaction_id,
@@ -176,7 +181,12 @@ def get_split_transactions(
     ledger: Ledger = Depends(get_validated_ledger),
     db: Session = Depends(get_db),
 ):
-    # Fetch the split transactions
+    transaction_crud.get_transaction_in_ledger(
+        db=db,
+        transaction_id=transaction_id,
+        ledger_id=ledger_id,
+        user_id=ledger.user_id,
+    )
     splits = transaction_crud.get_split_transactions(
         db=db, transaction_id=transaction_id
     )
@@ -299,7 +309,10 @@ def delete_transaction(
     db: Session = Depends(get_db),
 ):
     transaction_crud.delete_transaction(
-        db=db, transaction_id=transaction_id, user_id=user.user_id
+        db=db,
+        transaction_id=transaction_id,
+        user_id=user.user_id,
+        ledger_id=ledger_id,
     )
 
     return {"message": "Transaction deleted successfully"}
@@ -323,6 +336,7 @@ def update_transaction(
         transaction_id=transaction_id,
         transaction_update=transaction_update,
         user_id=user.user_id,
+        ledger_id=ledger_id,
     )
 
 

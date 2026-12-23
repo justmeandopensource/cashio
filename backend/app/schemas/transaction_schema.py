@@ -1,9 +1,11 @@
 from datetime import datetime
 from decimal import Decimal
+from uuid import UUID
 from app.schemas import JsonDecimal
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (BaseModel, ConfigDict, Field, field_validator,
+                      model_validator)
 
 from app.schemas.tag_schema import Tag, TagCreate
 
@@ -117,6 +119,7 @@ class TransactionUpdate(BaseModel):
     store: Optional[str] = None
     location: Optional[str] = None
     is_split: Optional[bool] = None
+    # Accepted for compatibility only: the update refuses a change (400).
     is_asset_transaction: Optional[bool] = None
     splits: Optional[List[TransactionSplitUpdate]] = None
     tags: Optional[List[TagCreate]] = None
@@ -156,6 +159,13 @@ class Transaction(BaseModel, str_strip_whitespace=True):
     transfer_destination_account_name: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("transfer_id", mode="before")
+    @classmethod
+    def transfer_id_as_str(cls, value):
+        # The column is a UUID; endpoints that return the ORM row used to
+        # fail here with a 500 after their change had been committed.
+        return str(value) if isinstance(value, UUID) else value
 
 
 class PaginatedTransactionResponse(BaseModel):
