@@ -76,7 +76,8 @@ The 10 feature domains are: `user`, `ledger`, `account`, `transaction`, `categor
 - Transfer amounts are quantised to 2 decimals with `_money` before any arithmetic, so the debit always equals the sum of its splits.
 
 **Split transactions** (`repositories/transaction_crud.py`): account balances come from the parent's `credit`/`debit`, but insights and reports read the split rows when `is_split` is true. So a split's credits and debits must each add up to the parent's.
-- `create_transaction` checks the side that matches the type.
+- Income/expense create (`create_income_or_expense`) calls `_check_create_final_state` before writing anything: the same rule as update below (exactly one side > 0, a split row needs splits that add up on both sides, splits on a non-split row get 400; `splits: []` or null with `is_split: false` is fine), all compared after `_money`. The shared pieces are `_refuse_bad_amounts` and `_refuse_bad_split_sums`.
+- Low-level `create_transaction` (also used by transfers and asset trades) rounds credit, debit and split amounts with `_money` before booking the balance, and checks both split sums when splits are passed. It does not require splits on a split row, because a transfer with a fee adds its split rows itself.
 - `update_transaction` calls `_check_update_final_state` before writing anything, including the balance reversal. It checks the row as it will be after the update: incoming fields over the stored ones, incoming splits or else the stored ones.
   - Exactly one of `credit`/`debit` must be > 0.
   - A split row needs at least one split, and the split credit and debit sums must equal the parent's on both sides, compared after `_money`. Otherwise it returns 400.

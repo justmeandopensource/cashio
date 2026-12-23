@@ -271,7 +271,83 @@ def create_income_or_expense(
                 "ledger. Nothing was changed."
             ),
         )
+    _check_create_final_state(transaction)
     return create_transaction(db, transaction)
+
+
+_CENT = Decimal("0.01")
+
+
+def _money(value) -> Decimal:
+    """Quantise an amount to the 2 decimals the Numeric(15, 2) columns hold."""
+    return Decimal(str(value)).quantize(_CENT, rounding=ROUND_HALF_UP)
+
+
+SPLITS_ON_UNSPLIT = (
+    "splits were sent but the transaction is not split; send is_split=true with them"
+)
+
+
+def _refuse_bad_amounts(credit: Decimal, debit: Decimal) -> None:
+    """400 unless exactly one side is > 0 (both already rounded)."""
+    if not ((credit > 0 and debit == 0) or (debit > 0 and credit == 0)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Exactly one of credit and debit must be greater than 0 "
+                f"(credit {credit}, debit {debit})"
+            ),
+        )
+
+
+def _refuse_bad_split_sums(
+    credit: Decimal, debit: Decimal, count: int, split_credit, split_debit
+) -> None:
+    """400 unless a split parent has splits whose sums equal it on both sides.
+
+    Balances use the parent amount while reports use the splits, so the two
+    must agree to the cent.
+    """
+    if count == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A split transaction needs at least one split",
+        )
+    split_credit, split_debit = _money(split_credit), _money(split_debit)
+    if split_credit != credit or split_debit != debit:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Splits (credit {split_credit}, debit {split_debit}) "
+                f"do not add up to the transaction (credit {credit}, debit {debit})"
+            ),
+        )
+
+
+def _check_create_final_state(transaction: TransactionCreate) -> None:
+    """The update rule, applied to a new income or expense row. Writes nothing.
+
+    Amounts are compared as they will be stored (2 decimals): exactly one of
+    credit/debit > 0; a split row needs splits adding up to it on both sides;
+    splits on a non-split row are refused rather than dropped.
+    """
+    credit = _money(transaction.credit or 0)
+    debit = _money(transaction.debit or 0)
+    _refuse_bad_amounts(credit, debit)
+    splits = transaction.splits or []
+    if not transaction.is_split:
+        if splits:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=SPLITS_ON_UNSPLIT
+            )
+        return
+    _refuse_bad_split_sums(
+        credit,
+        debit,
+        len(splits),
+        sum((_money(s.credit or 0) for s in splits), Decimal("0.00")),
+        sum((_money(s.debit or 0) for s in splits), Decimal("0.00")),
+    )
 
 
 def create_transaction(db: Session, transaction: TransactionCreate):
@@ -288,38 +364,21 @@ def create_transaction(db: Session, transaction: TransactionCreate):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Account not found"
         )
-    credit = (
-        Decimal(str(transaction.credit))
-        if transaction.credit is not None
-        else Decimal("0.00")
-    )
-    debit = (
-        Decimal(str(transaction.debit))
-        if transaction.debit is not None
-        else Decimal("0.00")
-    )
+    # Round once, up front, so the stored row, its splits and the balance
+    # change all use the same 2-decimal amount.
+    credit = _money(transaction.credit or 0)
+    debit = _money(transaction.debit or 0)
 
-    # Validate splits up-front before any DB writes
+    # Validate splits up-front before any DB writes. (A transfer with a fee
+    # passes is_split=True with no splits and adds its split rows itself.)
     if transaction.is_split and transaction.splits:
-        total_split_credit = sum(
-            Decimal(str(split.credit)) if split.credit is not None else Decimal("0.00")
-            for split in transaction.splits
+        _refuse_bad_split_sums(
+            credit,
+            debit,
+            len(transaction.splits),
+            sum((_money(s.credit or 0) for s in transaction.splits), Decimal("0.00")),
+            sum((_money(s.debit or 0) for s in transaction.splits), Decimal("0.00")),
         )
-        total_split_debit = sum(
-            Decimal(str(split.debit)) if split.debit is not None else Decimal("0.00")
-            for split in transaction.splits
-        )
-
-        if transaction.type == "income" and total_split_credit != credit:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Sum of split credits ({total_split_credit}) does not match main transaction credit ({credit})",
-            )
-        elif transaction.type == "expense" and total_split_debit != debit:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Sum of split debits ({total_split_debit}) does not match main transaction debit ({debit})",
-            )
 
     # Reuse the ledger's existing spelling of store/location rather than
     # creating case/whitespace variants of them.
@@ -366,16 +425,8 @@ def create_transaction(db: Session, transaction: TransactionCreate):
     # Create splits
     if transaction.is_split and transaction.splits:
         for split in transaction.splits:
-            split_credit = (
-                Decimal(str(split.credit))
-                if split.credit is not None
-                else Decimal("0.00")
-            )
-            split_debit = (
-                Decimal(str(split.debit))
-                if split.debit is not None
-                else Decimal("0.00")
-            )
+            split_credit = _money(split.credit or 0)
+            split_debit = _money(split.debit or 0)
             db_split = TransactionSplit(
                 transaction_id=db_transaction.transaction_id,
                 category_id=split.category_id,
@@ -407,14 +458,6 @@ def create_transaction(db: Session, transaction: TransactionCreate):
     db.refresh(db_transaction)
 
     return db_transaction
-
-
-_CENT = Decimal("0.01")
-
-
-def _money(value) -> Decimal:
-    """Quantise an amount to the 2 decimals the Numeric(15, 2) columns hold."""
-    return Decimal(str(value)).quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
 def get_transfer_fee_parts(db: Session, source_tx: Transaction) -> dict:
@@ -1513,14 +1556,7 @@ def _check_update_final_state(
     debit = _money(update_data.get("debit", tx.debit))
     is_split = update_data.get("is_split", tx.is_split)
 
-    if not ((credit > 0 and debit == 0) or (debit > 0 and credit == 0)):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                "Exactly one of credit and debit must be greater than 0 "
-                f"(credit {credit}, debit {debit})"
-            ),
-        )
+    _refuse_bad_amounts(credit, debit)
     # Transfer and mutual-fund legs have their own split shape and writers.
     if tx.is_transfer or tx.is_mf_transaction:
         return new_splits
@@ -1532,11 +1568,7 @@ def _check_update_final_state(
     if not is_split:
         if new_splits:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    "splits were sent but the transaction is not split; "
-                    "send is_split=true with them"
-                ),
+                status_code=status.HTTP_400_BAD_REQUEST, detail=SPLITS_ON_UNSPLIT
             )
         # Un-splitting drops the stored rows, which search would still match.
         return [] if "is_split" in update_data else new_splits
@@ -1555,19 +1587,7 @@ def _check_update_final_state(
             .filter(TransactionSplit.transaction_id == tx.transaction_id)
             .one()
         )
-    if count == 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="A split transaction needs at least one split",
-        )
-    if _money(split_credit) != credit or _money(split_debit) != debit:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"Splits (credit {_money(split_credit)}, debit {_money(split_debit)}) "
-                f"do not add up to the transaction (credit {credit}, debit {debit})"
-            ),
-        )
+    _refuse_bad_split_sums(credit, debit, count, split_credit, split_debit)
     return new_splits
 
 
