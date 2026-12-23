@@ -229,8 +229,9 @@ def create_income_or_expense(
     The link flags (transfer, physical asset) are refused: only the transfer
     and asset endpoints may set them, because they create the partner rows
     that go with them. The caller has already checked that the ledger is the
-    user's, so an account in it is the user's too. All checks run before any
-    write.
+    user's, so an account in it is the user's too. Every non-null category id
+    (row and splits) must be one of the user's non-group categories. All
+    checks run before any write.
     """
     lid = ledger.ledger_id
     if (
@@ -272,6 +273,11 @@ def create_income_or_expense(
             ),
         )
     _check_create_final_state(transaction)
+    _refuse_bad_categories(
+        db,
+        ledger.user_id,
+        [transaction.category_id, *(s.category_id for s in transaction.splits or [])],
+    )
     return create_transaction(db, transaction)
 
 
@@ -286,6 +292,42 @@ def _money(value) -> Decimal:
 SPLITS_ON_UNSPLIT = (
     "splits were sent but the transaction is not split; send is_split=true with them"
 )
+
+
+def _refuse_bad_categories(db: Session, user_id: int, category_ids) -> None:
+    """400 unless every non-null id is one of the user's categories and not a group.
+
+    Missing and other-user ids get the same message. There is deliberately no
+    income/expense type rule: a refund is booked as income against the
+    expense category, and the insights net it against that category's spend.
+    Writes nothing.
+    """
+    ids = {cid for cid in category_ids if cid is not None}
+    if not ids:
+        return
+    is_group = dict(
+        db.query(Category.category_id, Category.is_group)
+        .filter(Category.category_id.in_(ids), Category.user_id == user_id)
+        .all()
+    )
+    unknown = sorted(ids - is_group.keys())
+    if unknown:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"category_id {', '.join(map(str, unknown))} is not one of your "
+                "categories. Nothing was changed."
+            ),
+        )
+    groups = sorted(cid for cid, grp in is_group.items() if grp)
+    if groups:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"category_id {', '.join(map(str, groups))} is a group category; "
+                "use one of its sub-categories. Nothing was changed."
+            ),
+        )
 
 
 def _refuse_bad_amounts(credit: Decimal, debit: Decimal) -> None:
@@ -1606,7 +1648,10 @@ def update_transaction(
       their partner rows would fall out of step; they have their own endpoints;
     - `is_asset_transaction` cannot be changed (400; the same value is ignored);
     - a new `account_id` must be an account in the same ledger (400);
-    - the final state must pass `_check_update_final_state`.
+    - the final state must pass `_check_update_final_state`;
+    - a category id not already on the row or its stored splits must be one
+      of the user's non-group categories (400). Ids already stored are not
+      re-checked, because the web edit form resends them on every save.
     """
     db_transaction = get_transaction_in_ledger(db, transaction_id, ledger_id, user_id)
     _refuse_linked_leg(db, db_transaction, ledger_id)
@@ -1672,6 +1717,18 @@ def update_transaction(
         ]
     # Validate before any change, including the balance reversal below.
     new_splits = _check_update_final_state(db, db_transaction, update_data, new_splits)
+    incoming = {update_data.get("category_id")} | {
+        s["category_id"] for s in new_splits or []
+    }
+    incoming -= {None, db_transaction.category_id}
+    if incoming and db_transaction.is_split:
+        incoming -= {
+            cid
+            for (cid,) in db.query(TransactionSplit.category_id).filter(
+                TransactionSplit.transaction_id == transaction_id
+            )
+        }
+    _refuse_bad_categories(db, user_id, incoming)
 
     # Store the original transaction values (not as a Transaction object)
     original_credit = db_transaction.credit

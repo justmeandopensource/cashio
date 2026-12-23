@@ -94,12 +94,16 @@ def create_mf_transaction(
                 category = db.query(Category).filter(
                     Category.category_id == transaction_data.expense_category_id,
                     Category.user_id == fund.ledger.user_id,
-                    Category.type == "expense"
+                    Category.type == "expense",
+                    Category.is_group.is_(False),
                 ).first()
                 if not category:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="Invalid expense category for charges",
+                        detail=(
+                            "Invalid expense category for charges: use one of "
+                            "your expense categories (not a group)"
+                        ),
                     )
 
             if transaction_data.transaction_type == "buy":
