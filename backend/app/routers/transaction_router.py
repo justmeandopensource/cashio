@@ -104,8 +104,9 @@ def get_transaction_by_id(
     tags=["transactions"],
 )
 def add_income_transaction(
+    ledger_id: int,
     transaction: transaction_schema.TransactionCreate,
-    user: user_schema.User = Depends(get_current_user),
+    ledger: Ledger = Depends(get_validated_ledger),
     db: Session = Depends(get_db),
 ):
     # Ensure the transaction type is "income"
@@ -122,8 +123,7 @@ def add_income_transaction(
             detail="For income transactions, credit must be positive and debit must be zero",
         )
 
-    # Create the transaction
-    return transaction_crud.create_transaction(db, transaction)
+    return transaction_crud.create_income_or_expense(db, transaction, ledger)
 
 
 @transaction_router.post(
@@ -132,8 +132,9 @@ def add_income_transaction(
     tags=["transactions"],
 )
 def add_expense_transaction(
+    ledger_id: int,
     transaction: transaction_schema.TransactionCreate,
-    user: user_schema.User = Depends(get_current_user),
+    ledger: Ledger = Depends(get_validated_ledger),
     db: Session = Depends(get_db),
 ):
     # Ensure the transaction type is "expense"
@@ -150,8 +151,7 @@ def add_expense_transaction(
             detail="For expense transactions, credit must be zero",
         )
 
-    # Create the transaction
-    return transaction_crud.create_transaction(db, transaction)
+    return transaction_crud.create_income_or_expense(db, transaction, ledger)
 
 
 @transaction_router.post(

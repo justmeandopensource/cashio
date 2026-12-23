@@ -221,8 +221,65 @@ def _refuse_linked_leg(db: Session, transaction: Transaction, ledger_id: int) ->
     _refuse_fund_or_asset_leg(db, transaction, ledger_id, "edited")
 
 
+def create_income_or_expense(
+    db: Session, transaction: TransactionCreate, ledger: Ledger
+) -> Transaction:
+    """Create a plain income or expense row in an account of this ledger.
+
+    The link flags (transfer, physical asset) are refused: only the transfer
+    and asset endpoints may set them, because they create the partner rows
+    that go with them. The caller has already checked that the ledger is the
+    user's, so an account in it is the user's too. All checks run before any
+    write.
+    """
+    lid = ledger.ledger_id
+    if (
+        transaction.is_transfer
+        or transaction.transfer_id is not None
+        or transaction.transfer_type is not None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "is_transfer, transfer_id and transfer_type cannot be set on an "
+                "income or expense transaction; they are set by transfers. Use "
+                f"POST /ledger/{lid}/transaction/transfer. Nothing was changed."
+            ),
+        )
+    if transaction.is_asset_transaction:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "is_asset_transaction cannot be set on an income or expense "
+                "transaction; it is set by physical asset buy and sell. Use POST "
+                f"/ledger/{lid}/asset-transaction/buy or /sell. Nothing was changed."
+            ),
+        )
+    in_ledger = (
+        db.query(Account.account_id)
+        .filter(
+            Account.account_id == transaction.account_id,
+            Account.ledger_id == lid,
+        )
+        .first()
+    )
+    if in_ledger is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"account_id {transaction.account_id} is not an account in this "
+                "ledger. Nothing was changed."
+            ),
+        )
+    return create_transaction(db, transaction)
+
 
 def create_transaction(db: Session, transaction: TransactionCreate):
+    """Low-level insert used by income/expense, transfers and asset trades.
+
+    Writes the link flags as given; API callers must go through
+    create_income_or_expense (or the transfer/asset code), never here.
+    """
     # Fetch the account to update its balance
     account = (
         db.query(Account).filter(Account.account_id == transaction.account_id).first()

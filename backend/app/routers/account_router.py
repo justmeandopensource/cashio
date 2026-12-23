@@ -49,6 +49,8 @@ def get_account(
     db: Session = Depends(get_db),
 ):
     account = account_crud.get_account_by_id(db=db, account_id=account_id)
+    if account is None or account.ledger_id != ledger_id:  # type: ignore
+        raise HTTPException(status_code=404, detail="Account not found")
     return account
 
 

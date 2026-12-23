@@ -67,9 +67,11 @@ class TransactionCreate(BaseModel):
     notes: Optional[str] = None
     store: Optional[str] = None
     location: Optional[str] = None
-    is_transfer: bool
-    transfer_id: Optional[str]
-    transfer_type: Optional[str]
+    # Link flags: set only by the transfer and asset code. The income and
+    # expense endpoints refuse any value other than false/null (400).
+    is_transfer: bool = False
+    transfer_id: Optional[str] = None
+    transfer_type: Optional[str] = None
     is_split: bool = False
     is_asset_transaction: bool = False
     splits: Optional[List[TransactionSplitCreate]] = None
