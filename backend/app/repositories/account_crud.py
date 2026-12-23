@@ -83,6 +83,21 @@ def get_account_by_id(db: Session, account_id: int):
     return db.query(Account).filter(Account.account_id == account_id).first()
 
 
+def get_account_in_ledger(db: Session, account_id: int, ledger_id: int) -> Account:
+    """The account if it is in this ledger, else 404 (missing, other ledger or
+    other user alike). The caller has already checked the ledger is the user's."""
+    account = (
+        db.query(Account)
+        .filter(Account.account_id == account_id, Account.ledger_id == ledger_id)
+        .first()
+    )
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Account not found"
+        )
+    return account
+
+
 def update_account(db: Session, account_id: int, account_update: AccountUpdate):
     db_account = db.query(Account).filter(Account.account_id == account_id).first()
     if not db_account:

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.database.connection import get_db
 from app.dependencies import get_validated_ledger
 from app.models.model import Account, Ledger
-from app.repositories import ledger_crud, transaction_crud
+from app.repositories import account_crud, ledger_crud, transaction_crud
 from app.schemas import transaction_schema, user_schema
 from app.security.user_security import get_current_user
 
@@ -30,6 +30,8 @@ def get_transactions_by_account(
     ledger: Ledger = Depends(get_validated_ledger),
     db: Session = Depends(get_db),
 ):
+    # 404 unless the account is in the path ledger (already checked as the caller's).
+    account_crud.get_account_in_ledger(db=db, account_id=account_id, ledger_id=ledger_id)
     offset = (page - 1) * per_page
 
     transactions, total_transactions = transaction_crud.get_transactions_for_account_id(
