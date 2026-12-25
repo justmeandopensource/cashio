@@ -26,6 +26,10 @@ All service management goes through the `./cashio-stack` script at the repo root
 ./cashio-stack down [service]
 ./cashio-stack logs [service]
 ./cashio-stack status
+
+# Database migrations (Alembic, with the repo's .env loaded)
+./cashio-stack alembic current
+./cashio-stack alembic revision --autogenerate --rev-id 0002 -m "add audit log"
 ```
 
 ### Frontend (`frontend/`)
@@ -40,14 +44,17 @@ npm run preview   # Preview production build
 ### Backend (`backend/`)
 
 ```bash
-python -m app.main          # Start FastAPI with auto-reload
-python run_migrations.py    # Run SQL migrations (no-op: see Architecture note)
+python -m app.main                      # Upgrade the database schema, then start FastAPI with auto-reload
+python -m app.database.migrate          # Only upgrade the schema (what app.main does first)
+python -m app.database.migrate --check  # Say what an upgrade would do; read-only; exit 1 if it would be refused
 ```
+
+These need the database settings in the environment or in `backend/.env`; the repo's `.env` is at the root, which is why Alembic itself is run through `./cashio-stack alembic`. See "Migrations" below.
 
 ### Tests
 
 ```bash
-./run-tests                                        # whole backend suite (about 25 s)
+./run-tests                                        # whole backend suite (about 30 s)
 ./run-tests tests/test_transfers.py                # one file
 ./run-tests -k "fee and put"                       # by name
 ./run-tests tests/test_known_bugs.py --runxfail    # show what each known bug does today
@@ -84,8 +91,10 @@ backend/app/
 ├── models/          # SQLAlchemy ORM entities
 ├── schemas/         # Pydantic request/response models
 ├── security/        # JWT authentication
-├── database/        # DB connection, session via get_db() dependency
+├── database/        # DB connection, session via get_db() dependency; migrate.py runs the migrations
 └── utils/
+backend/migrations/  # Alembic: env.py, versions/NNNN_*.py, the two legacy schema signatures
+backend/alembic.ini
 ```
 
 The feature domains are: `user`, `ledger`, `account`, `transaction`, `category`, `tag`, `physical_assets`, `mutual_funds`, `budget`, `insights`, `net_worth`, `fund_flow`, `search`, `integrity`, `system`. Each domain has a router and a schema module; its logic lives in a repository module, a service module, or both.
@@ -126,7 +135,37 @@ The feature domains are: `user`, `ledger`, `account`, `transaction`, `category`,
 - Severity: an error is wrong money or counters, a row the API can no longer edit or delete, or a link to another user's or ledger's data. A warning is a derived or path-dependent difference, a legacy quirk (for example transfer legs with different notes, a record dated away from its cash leg), or a row at risk from a known bug. `ok` is true when there are no errors. Findings are sorted errors first and capped at 500 (`summary.truncated`); `summary.by_code` always has the full counts.
 - Any new write path or stored counter needs a matching check here, and any new tolerated shape needs its exception documented here.
 
-Database tables are auto-created from SQLAlchemy models on startup. SQL migrations are not yet set up: there is no `backend/migrations/` directory, so `run_migrations.py` logs `migrations_dir_not_found` and exits without doing anything.
+### Migrations (Alembic)
+
+The schema is built and changed only by Alembic revisions in `backend/migrations/versions/`. Nothing calls `create_all` any more. `backend/app/database/migrate.py` is the one entry point:
+
+- **`upgrade_database()`** brings a database to this code's head revision. It runs:
+  - in `python -m app.main`, before uvicorn starts. On failure the process logs `database_upgrade_refused` or `database_upgrade_failed` and exits 1, so the container restart-loops visibly and never serves a schema it does not match;
+  - in the UI restore, on the scratch copy, before the swap;
+  - in the tests (`tests/support/db.py:create_schema`).
+- **`check_at_head()`** runs in the app's lifespan. It only checks and raises if the database is not at head. It does not upgrade, because uvicorn runs with `reload=True` and an upgrade there would apply a half-written revision on every save. Starting the app with a bare `uvicorn app.main:app` therefore needs an already upgraded database.
+- **What `upgrade_database()` does** (under a session advisory lock, so two backends starting together are serialised):
+  - database at a known revision: `alembic upgrade head`;
+  - at a revision this code does not have: refused ("made by a newer Cashio"). An older image cannot run on a newer schema;
+  - no tables: the migrations build everything;
+  - tables but no `alembic_version` (any database from before 26.5.0): its schema is compared with two frozen signatures in `backend/migrations/`. An exact match is adopted, anything else is refused with the list of differences and nothing is changed.
+    - `legacy_baseline.json`: the production schema at 26.4.0. Revision `0001` builds exactly this, so the database is stamped `0001` without running anything.
+    - `legacy_create_all_26.4.0.json`: a database built by 26.4.0's `create_all` (other installs of the public repo, dev databases). It is first converged to the `0001` shape by `_CONVERGE_CREATE_ALL` in `migrate.py` (defaults, nullability, comments, two CHECKs, `amcs.updated_at` to timestamptz, `ledgers.nav_service_type` from enum to varchar, one index dropped; no value is changed or lost), then stamped. Only the column order inside six tables stays different; nothing depends on it.
+  - Adoption, stamp and every pending revision run in one transaction: all or nothing.
+- **`schema_facts(conn)`** reads the public schema from the PostgreSQL catalogs (tables, columns, defaults, comments, constraints, indexes, enums, sequences); `diff_facts` compares two results. The signatures above are its output, and the tests use it to compare schemas.
+- **Revision `0001` reproduces production as it was**, not a clean design: 16 nullable timestamp columns the models declare NOT NULL, no index on `asset_transactions.financial_transaction_id`, and an unused enum type `nav_service_type`. These three are the known drift between models and schema (`KNOWN_DRIFT_*` in `tests/test_migrations.py`); revision `0002` is planned to remove them. The models were corrected wherever production was right (server defaults, the two CHECKs, comments, `amcs.updated_at` timestamptz, `nav_service_type` as `String(10)`).
+- **Naming convention** (`database/connection.py`): primary keys, foreign keys and unnamed unique constraints get PostgreSQL's own default names (`<table>_pkey`, `<table>_<column>_fkey`, `<table>_<column>_key`), which is what every existing database has. CHECK constraints have no convention: name each one explicitly.
+
+**Rules for schema changes**
+- Every change to `models/model.py` ships with a revision in the same commit. `./run-tests tests/test_migrations.py` fails otherwise (`test_models_match_the_migrations`, `test_a_database_built_from_the_models_has_the_head_schema`).
+- Create it with `./cashio-stack alembic revision --autogenerate --rev-id NNNN -m "..."` against an upgraded database, then review it. Revision ids are sequential (`0001`, `0002`, ...), one linear history. Autogenerate does not see CHECK constraints, enum labels, unused types or renames; write those by hand.
+- A CHECK in the models must be written the way PostgreSQL stores it (see `ledgers_nav_service_type_check`), or the models-versus-migrations test reports a difference.
+- Revisions do not import from `app`, and a released revision is never edited.
+- No downgrades: `downgrade()` raises. Roll back with a backup restore, or fix forward.
+- Keep revisions additive where possible, so the previous release still runs on the new schema. After a release that adds a revision, rolling back the image alone is refused by the old code; restore the pre-deploy backup instead.
+- `env.py` does not call `fileConfig` (it would switch off the structlog loggers) and takes the database URL from the app settings, never from `alembic.ini`.
+- Upgrade a database with `python -m app.database.migrate` (or by starting the backend), not with a bare `alembic upgrade head`: only the former adopts a database from before 26.5.0. `./cashio-stack alembic` is for `current`, `history` and writing revisions.
+- `ledgers.nav_service_type` is varchar plus CHECK: an unknown value is a constraint violation, which the app answers with 409.
 
 ### Frontend (React + TypeScript, feature-based)
 
@@ -147,7 +186,7 @@ Protected routes require JWT; the axios instance injects the bearer token from Z
 
 **Auth dependencies** (`security/user_security.py`): `get_current_user` accepts a bearer JWT or an `X-API-Key` API token and guards the data endpoints. `get_current_user_jwt` accepts a browser login only and guards API-token management and every backup/restore endpoint in `system_router.py` (nav-update stays on `get_current_user`). `POST /user/create` returns 403 unless `REGISTRATION_ENABLED=true` or no user exists yet; `GET /user/registration-status` tells the login page whether to show the sign-up link.
 
-**Restore** (`system_router.run_restore`, worker thread): read and check the dump, load it into `<db>_restore_<ts>` with `ON_ERROR_STOP` and `--single-transaction`, validate it against `Base.metadata`, dump the live database to `*_pre-restore.sql.gz`, then swap by rename (live becomes `<db>_old_<ts>`, one kept). `app/maintenance.py` gates every request with 503 during a restore (the status endpoint excepted) and the scheduler skips the NAV job. A module-level lock allows one backup or restore at a time. All of this is in-process, so the backend must stay a single process. Restore code must not hold a `get_db` session across the swap: the restore endpoint closes its session before starting the worker, because FastAPI would otherwise close it only after the response.
+**Restore** (`system_router.run_restore`, worker thread): read and check the dump, load it into `<db>_restore_<ts>` with `ON_ERROR_STOP` and `--single-transaction`, check it is a Cashio database with a user, upgrade that scratch copy to the current schema with `upgrade_database()` (`_migrate_scratch`: a backup from before 26.5.0 is adopted as described under "Migrations"; one from a newer Cashio, or with a schema that matches neither signature, is refused), check every table and column of `Base.metadata` is there, dump the live database to `*_pre-restore.sql.gz`, then swap by rename (live becomes `<db>_old_<ts>`, one kept). Everything up to the swap leaves the live database untouched. `app/maintenance.py` gates every request with 503 during a restore (the status endpoint excepted) and the scheduler skips the NAV job. A module-level lock allows one backup or restore at a time. All of this is in-process, so the backend must stay a single process. Restore code must not hold a `get_db` session across the swap: the restore endpoint closes its session before starting the worker, because FastAPI would otherwise close it only after the response.
 
 ### Infrastructure
 
@@ -170,7 +209,8 @@ The backend has a pytest suite in `backend/tests/`, run with `./run-tests` (see 
 - Binaries are looked up in `CASHIO_TEST_PG_BIN`, then `PATH`, then `pg_config --bindir`, then `/usr/lib/postgresql/*/bin`.
 - `TEST_DATABASE_URL=postgresql://user:pw@127.0.0.1:port/cashio_test...` uses an existing database instead (CI service container, or a disposable container on another port; never the compose `db`). Its `public` schema is dropped and recreated at the start.
 - The suite refuses to start unless the database name starts with `cashio_test` and the host is loopback (`CASHIO_TEST_ALLOW_REMOTE_DB=1` lifts the host rule). `tests/support/env.py` puts the test settings into the environment before `app` is imported, and environment variables win over `.env`, so the real database cannot be reached.
-- The schema is built in one place, `tests/support/db.py:create_schema` (`create_all` today; `alembic upgrade head` once `backend/alembic.ini` exists).
+- The schema is built in one place, `tests/support/db.py:create_schema`, by `upgrade_database()`: the same code path the app runs before it serves. So the tests run on the migrated schema (production's shape), not on what the models alone would create.
+- `tests/test_migrations.py` works on scratch databases next to the suite's own (`tests.support.db.scratch_database`, names starting with `cashio_test_scratch_`), so the test user must be allowed to create databases (true for the suite's own cluster and for a `postgres` container's default user).
 
 **Switched off in tests** (`tests/conftest.py`, the `client` fixture): the scheduler (`SCHEDULER_ENABLED=false`), the NAV fetchers (they raise, so no test can reach the network), the login rate limit (one test in `test_auth.py` turns it on), and bcrypt cost (4 rounds). `BACKUP_DIR` is a temp dir.
 
@@ -186,8 +226,9 @@ The backend has a pytest suite in `backend/tests/`, run with `./run-tests` (see 
 - Every integrity finding code needs a planted case in `tests/test_integrity_faults.py` (`FAULTS`); a meta-test compares that table with the codes in `integrity_service.py`.
 - A change to a write path starts with a failing test.
 - No test may use the network or the scheduler, or depend on name ordering (the test cluster uses the `C` locale).
+- Schema tests live in `tests/test_migrations.py`: one linear history and the revision-file rules; models versus migrations (autogenerate diff and schema facts, each equal to its `KNOWN_DRIFT_*` set, which must shrink to empty); revision `0001` rebuilding `tests/data/prod_schema_26.4.0.sql` exactly (`pg_dump -s` and schema facts); adoption of both legacy shapes with rows intact; refusal of other schemas and of newer revisions with nothing changed; two processes upgrading at once; no downgrade; the restore's migrate step. The two files in `tests/data/` and the two signatures in `backend/migrations/` are frozen: never regenerate them.
 
-**Not covered yet:** insights, budgets, search and net-worth numbers (they need a fixed clock), the backup to restore round trip, atomicity (a failure between two commits of one request) and concurrent writes.
+**Not covered yet:** insights, budgets, search and net-worth numbers (they need a fixed clock), the whole backup to restore round trip through the API (pg_dump, worker thread and database swap; only its validate and migrate steps are tested), atomicity (a failure between two commits of one request) and concurrent writes.
 
 ## Environment
 

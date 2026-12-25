@@ -18,10 +18,12 @@ from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
 from fastapi.responses import FileResponse
 from psycopg2 import sql as pgsql
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from app.version import __version__
 from app.database.connection import Base, SessionLocal, engine, get_db
+from app.database.migrate import DatabaseNewerError, MigrationError, upgrade_database
 from app.maintenance import maintenance
 from app.security.user_security import get_current_user, get_current_user_jwt
 from app.schemas.user_schema import User
@@ -201,33 +203,16 @@ def _load_dump(s: dict, dbname: str, sql_bytes: bytes) -> None:
 
 
 def _validate_scratch(s: dict, scratch: str) -> dict[str, int]:
-    """Check the restored copy looks like a usable Cashio database."""
+    """Check the restored copy looks like a Cashio database with someone in it."""
     with _admin_conn(s, dbname=scratch) as conn, conn.cursor() as cur:
         cur.execute(
-            "SELECT table_name, column_name FROM information_schema.columns "
-            "WHERE table_schema = 'public'"
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
         )
-        have: dict[str, set[str]] = {}
-        for table, column in cur.fetchall():
-            have.setdefault(table, set()).add(column)
-
+        have = {row[0] for row in cur.fetchall()}
         missing_tables = [t for t in REQUIRED_TABLES if t not in have]
         if missing_tables:
             raise OperationError(
                 f"The backup is not a Cashio database: missing tables {', '.join(missing_tables)}."
-            )
-        # Tables absent from the dump are created by create_all after the swap;
-        # missing columns in tables that exist would break the app.
-        missing_columns = sorted(
-            f"{t.name}.{c.name}"
-            for t in Base.metadata.sorted_tables
-            if t.name in have
-            for c in t.columns
-            if c.name not in have[t.name]
-        )
-        if missing_columns:
-            raise OperationError(
-                f"The backup comes from an older Cashio schema; missing columns: {', '.join(missing_columns)}."
             )
 
         counts: dict[str, int] = {}
@@ -237,6 +222,55 @@ def _validate_scratch(s: dict, scratch: str) -> dict[str, int]:
         if counts["users"] < 1:
             raise OperationError("The backup contains no users.")
     return counts
+
+
+def _migrate_scratch(scratch: str) -> str:
+    """Bring the restored copy to this Cashio's schema, before it goes live.
+
+    A backup from before Cashio 26.5.0 has no schema revision; it is adopted
+    if its schema is one the migrations know (app/database/migrate.py). A
+    failure here leaves the live database untouched.
+    """
+    # A URL object, not str(url): the string form masks the password.
+    url = make_url(settings.SQLALCHEMY_DATABASE_URL).set(database=scratch)
+    try:
+        return upgrade_database(url, wait_seconds=0)
+    except DatabaseNewerError as e:
+        raise OperationError(
+            f"The backup was made by a newer Cashio than this one. {e}"
+        ) from e
+    except MigrationError as e:
+        raise OperationError(
+            f"The backup's schema cannot be upgraded to this Cashio's. {e}"
+        ) from e
+    except Exception as e:
+        logger.exception("restore_migrate_failed", database=scratch)
+        raise OperationError(
+            f"Upgrading the backup to the current schema failed: {str(e).strip()[:1500]}"
+        ) from e
+
+
+def _check_scratch_schema(s: dict, scratch: str) -> None:
+    """After the migrations: every table and column the code uses must exist."""
+    with _admin_conn(s, dbname=scratch) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT table_name, column_name FROM information_schema.columns "
+            "WHERE table_schema = 'public'"
+        )
+        have: dict[str, set[str]] = {}
+        for table, column in cur.fetchall():
+            have.setdefault(table, set()).add(column)
+    missing = sorted(
+        f"{t.name}.{c.name}" if t.name in have else t.name
+        for t in Base.metadata.sorted_tables
+        for c in t.columns
+        if c.name not in have.get(t.name, ())
+    )
+    if missing:
+        raise OperationError(
+            "The restored copy does not have the schema this Cashio needs; missing: "
+            f"{', '.join(sorted(set(missing)))}."
+        )
 
 
 def _swap_databases(s: dict, live: str, scratch: str, old: str, attempts: int = 3) -> None:
@@ -290,10 +324,11 @@ def run_restore(db_settings: dict, backup_filepath: str):
     """
     Worker thread: restore the database from a .sql.gz backup.
 
-    The dump is loaded into a scratch database and validated; the live database
-    is dumped to a pre-restore backup; then the two are swapped by rename. Any
-    failure before the swap leaves the live database untouched. The replaced
-    database is kept as <db>_old_<ts> until the next successful restore.
+    The dump is loaded into a scratch database, validated and upgraded to the
+    current schema there; the live database is dumped to a pre-restore backup;
+    then the two are swapped by rename. Any failure before the swap leaves the
+    live database untouched. The replaced database is kept as <db>_old_<ts>
+    until the next successful restore.
     Releases _op_lock and ends the maintenance gate.
     """
     global restore_status
@@ -337,6 +372,11 @@ def run_restore(db_settings: dict, backup_filepath: str):
         counts = _validate_scratch(s, scratch)
         logger.info("restore_validated", **counts)
 
+        step("Updating restored data to the current schema...")
+        outcome = _migrate_scratch(scratch)
+        logger.info("restore_migrated", outcome=outcome)
+        _check_scratch_schema(s, scratch)
+
         step("Backing up current database...")
         _dump_database(s, os.path.join(BACKUP_DIR, pre_name))
         logger.info("restore_pre_restore_backup", filename=pre_name)
@@ -352,7 +392,6 @@ def run_restore(db_settings: dict, backup_filepath: str):
 
         try:  # best effort after the swap: log, never fail the restore
             engine.dispose()
-            Base.metadata.create_all(bind=engine)
             with _admin_conn(s) as conn:
                 _drop_databases(conn, [n for n in _matching_databases(conn, live, "old") if n != old])
         except Exception:

@@ -306,6 +306,9 @@ def cmd_restore(args: argparse.Namespace) -> None:
         sys.exit(1)
 
     print(f"[✓] Database restored successfully from: {filepath.name}", file=sys.stderr)
+    print("[!] Restart the backend now (./cashio-stack restart backend, or restart the local", file=sys.stderr)
+    print("    dev server): at startup it brings the restored data to the current schema, or", file=sys.stderr)
+    print("    refuses to start and says why if the backup cannot be upgraded.", file=sys.stderr)
     print("[!] Your session has expired. Please log in again.", file=sys.stderr)
 
 

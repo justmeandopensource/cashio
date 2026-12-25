@@ -20,25 +20,73 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
 def create_schema() -> None:
-    """The single place the test schema is built.
-
-    Today the schema comes from the models (``create_all``, as the app does at
-    startup). Once ``backend/alembic.ini`` exists, the migrations build it.
-    """
-    from app.database.connection import Base, engine
-    from app.models import model  # noqa: F401  (registers the tables)
+    """The single place the test schema is built: by the migrations, through
+    the same ``upgrade_database()`` the app runs before it serves."""
+    from app.database.connection import engine
+    from app.database.migrate import upgrade_database
 
     if ENV.mode == "external":
         with engine.begin() as conn:
             conn.exec_driver_sql("DROP SCHEMA IF EXISTS public CASCADE")
             conn.exec_driver_sql("CREATE SCHEMA public")
-    if (BACKEND_DIR / "alembic.ini").exists():
-        from alembic import command
-        from alembic.config import Config
+    upgrade_database()
 
-        command.upgrade(Config(str(BACKEND_DIR / "alembic.ini")), "head")
-    else:
-        Base.metadata.create_all(bind=engine)
+
+SCRATCH_PREFIX = "cashio_test_scratch_"
+
+
+_scratch_conns: dict[str, "psycopg2.extensions.connection"] = {}
+
+
+def close_scratch(database: str) -> None:
+    """Close the test side's connection to a scratch database (needed before
+    the database is used as a template or dropped)."""
+    conn = _scratch_conns.pop(database, None)
+    if conn is not None:
+        conn.close()
+
+
+@contextmanager
+def scratch_database(name: str, template: str | None = None):
+    """A throwaway database next to the suite's own, dropped afterwards.
+
+    Yields its name. For tests that need a database in a state the suite's
+    own must never be in (a pre-Alembic schema, a foreign revision). The
+    name always starts with ``cashio_test``, like the suite's database.
+    """
+    database = SCRATCH_PREFIX + name
+    check_safe(database, ENV.host)
+    admin = shared_db()
+    close_scratch(database)
+    if template:
+        close_scratch(template)
+    admin.execute(f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)')
+    admin.execute(f'CREATE DATABASE "{database}" TEMPLATE "{template or "template0"}"')
+    try:
+        yield database
+    finally:
+        close_scratch(database)
+        admin.execute(f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)')
+
+
+def scratch_url(database: str):
+    """SQLAlchemy URL of a scratch database (same server and login as the app)."""
+    from sqlalchemy.engine import make_url
+
+    from app.repositories.settings import settings
+
+    return make_url(settings.SQLALCHEMY_DATABASE_URL).set(database=database)
+
+
+def scratch_sql(database: str, sql: str, **params):
+    """Run SQL in a scratch database (autocommit); returns the rows, if any."""
+    conn = _scratch_conns.get(database)
+    if conn is None:
+        conn = _scratch_conns[database] = psycopg2.connect(**ENV.dsn(database))
+        conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute(sql, params or None)
+        return cur.fetchall() if cur.description else []
 
 
 def table_names() -> list[str]:

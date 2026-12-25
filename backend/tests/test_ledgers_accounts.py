@@ -39,6 +39,16 @@ def test_ledger_names_are_unique_per_user(world, bob_world, db):
     f.ledger(bob_world.api, "UK")  # another user may reuse the name
 
 
+def test_unknown_nav_service_type_is_a_constraint_violation(world, db):
+    """The column is varchar plus a CHECK (as in production), not an enum: an
+    unknown value is refused by the database and answered with 409."""
+    with db.unchanged():
+        refused = f.ledger(world.api, "Mars", nav="mars", expect=409)
+        assert refused == {"detail": "Database constraint violation."}
+        world.api.put(f"/ledger/{world.uk}/update", {"nav_service_type": "mars"}, expect=409)
+    assert db.scalar("SELECT nav_service_type FROM ledgers WHERE ledger_id = %(id)s", id=world.uk) == "uk"
+
+
 def test_ledger_update(world2, db):
     w = world2
     updated = w.api.put(f"/ledger/{w.uk}/update", {"name": "United Kingdom", "notes": "main"})

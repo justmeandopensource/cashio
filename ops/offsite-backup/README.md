@@ -29,7 +29,7 @@ This sits alongside the backend's own backups (Profile → Database Backups, see
 **`check`:**
 1. Fails if the newest daily copy is older than 48 hours.
 2. Downloads that copy, verifies its SHA-1, decrypts it and restores it with `ON_ERROR_STOP` into a `postgres:18-alpine` container with no network.
-3. Compares row counts per table with the live database.
+3. Compares row counts per table with the live database. Every table in the `public` schema counts, including `alembic_version` (one row: the schema revision, present since Cashio 26.5.0). A copy taken before the upgrade to 26.5.0 does not have that table, so the check reports it as missing from the backup; run a backup right after that upgrade (`sudo systemctl start cashio-offsite-backup.service`) so the newest copy has it.
 
 **Retention:** each copy is uploaded with a compliance-mode Object Lock retention date. Until that date nobody can delete or overwrite it: not the host, not the application key, not the account owner.
 
@@ -219,5 +219,5 @@ systemctl list-timers 'cashio-offsite-*'
    age -d -i /tmp/age.key cashio_<stamp>.sql.gz.age > cashio_<stamp>.sql.gz && rm /tmp/age.key
    ```
 3. The result is the same `.sql.gz` format the backend writes. Restore it either way:
-   - Upload it in the Cashio UI (Profile → Database Backups) and restore from there. This is the safe path: it validates the dump in a scratch database and saves the current data first.
-   - Or, if the backend cannot run, put it in the CLI's backup directory (`backups/` at the repo root, or `BACKUP_DIR` from `.env`) and run `./cashio-backup restore <file>` (see `BACKUP_RESTORE.md`).
+   - Upload it in the Cashio UI (Profile → Database Backups) and restore from there. This is the safe path: it validates the dump in a scratch database, upgrades it to the running Cashio's schema there, and saves the current data first. A copy made by a newer Cashio than the one running is refused.
+   - Or, if the backend cannot run, put it in the CLI's backup directory (`backups/` at the repo root, or `BACKUP_DIR` from `.env`) and run `./cashio-backup restore <file>` (see `BACKUP_RESTORE.md`), then restart the backend: it upgrades the restored schema at startup.

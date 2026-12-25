@@ -39,9 +39,14 @@ The restore never touches the current database until the backup has loaded and c
 
 1. **Read and check the file.** It must be valid gzip, end with pg_dump's `-- PostgreSQL database dump complete` marker (so a truncated file is refused), and contain no `\connect` (dumps made with `pg_dump --create` or `pg_dumpall` are refused).
 2. **Load into a scratch database** `<db>_restore_<timestamp>` with `psql -v ON_ERROR_STOP=1 --single-transaction`. Any SQL error stops the load.
-3. **Validate the scratch copy:** the core tables exist, every column the current code expects exists in the tables present, and there is at least one user.
-4. **Back up the current database** to `cashio_backup_<timestamp>_pre-restore.sql.gz` in the backups list. If this fails, the restore stops.
-5. **Swap by rename** in one transaction: the current database becomes `<db>_old_<timestamp>` and the scratch database takes its name.
+3. **Validate the scratch copy:** the core tables exist and there is at least one user.
+4. **Upgrade the scratch copy to the current schema** (the status shows "Updating restored data to the current schema..."), with the same migrations the backend runs at startup. Then every table and column the current code expects must exist.
+   - A backup taken with this Cashio version is already current.
+   - A backup from an older version is upgraded.
+   - A backup from before Cashio 26.5.0 has no schema revision. It is accepted if its schema is the one Cashio 26.4.0 had (as in production, or as 26.4.0 creates it); see `SETUP.md`, "Databases from before 26.5.0".
+   - **Refused:** a backup made by a newer Cashio than the one running ("The backup was made by a newer Cashio than this one"), and a pre-26.5.0 backup with any other schema ("The backup's schema cannot be upgraded to this Cashio's", followed by the differences).
+5. **Back up the current database** to `cashio_backup_<timestamp>_pre-restore.sql.gz` in the backups list. If this fails, the restore stops.
+6. **Swap by rename** in one transaction: the current database becomes `<db>_old_<timestamp>` and the scratch database takes its name.
 
 If any step before the swap fails, the scratch database is dropped, the status shows **Restore failed** with the reason, and the current data is unchanged. While a restore runs, every other request gets **503** (the status endpoint excepted), the nightly NAV update is skipped, and a second backup or restore gets **409**. The swap itself takes a few seconds.
 
@@ -71,6 +76,8 @@ The `./cashio-backup` wrapper routes all commands through the PostgreSQL contain
 
 > ⚠️ `./cashio-backup restore` does **not** use the safe flow above yet: it drops the database before loading the dump, takes no pre-restore backup, and a broken dump leaves a partial database. Prefer the UI restore whenever the backend is running, and take a backup first.
 
+**Restart the backend after a CLI restore** (`./cashio-stack restart backend`, or restart the local dev server). The CLI loads the dump as it is; the schema upgrade happens when the backend starts. If the restored backup cannot be upgraded (it is from a newer Cashio, or from before 26.5.0 with an unknown schema), the backend refuses to start and logs why; restore a different backup.
+
 ### Disaster Recovery
 
 If you cannot log in (e.g., database corruption, lost credentials):
@@ -92,7 +99,9 @@ After a successful restore:
 
 ## Version Portability
 
-Because backups use plain SQL (`pg_dump -F p`), they restore onto the same or a newer PostgreSQL version: you can back up from PostgreSQL 16 and restore to PostgreSQL 18. A dump made by a newer major version may use syntax an older server rejects; the UI restore then fails cleanly and leaves the current data unchanged.
+**Cashio versions.** A backup restores onto the same Cashio version or a newer one: the restore upgrades its schema. It does not restore onto an older Cashio than the one that made it. To go back to an older Cashio, use a backup taken with that version (for example the one taken before the upgrade).
+
+**PostgreSQL versions.** Because backups use plain SQL (`pg_dump -F p`), they restore onto the same or a newer PostgreSQL version: you can back up from PostgreSQL 16 and restore to PostgreSQL 18. A dump made by a newer major version may use syntax an older server rejects; the UI restore then fails cleanly and leaves the current data unchanged.
 
 ## No Host Binaries Needed
 

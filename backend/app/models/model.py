@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy import (
     UUID as SQLUUID,
     Boolean,
+    CheckConstraint,
     DateTime,
     Enum,
     ForeignKey,
@@ -29,8 +30,10 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
     email: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     hashed_password: Mapped[str] = mapped_column(String(100), nullable=False)
+    # use_alter: users and ledgers reference each other, so this key is added
+    # once both tables exist.
     default_ledger_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("ledgers.ledger_id", ondelete="SET NULL"), nullable=True
+        Integer, ForeignKey("ledgers.ledger_id", ondelete="SET NULL", use_alter=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
@@ -97,7 +100,10 @@ class Ledger(Base):
     description: Mapped[str | None] = mapped_column(String(100), nullable=True)
     currency_symbol: Mapped[str] = mapped_column(String(10), nullable=False)
     notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    nav_service_type: Mapped[str] = mapped_column(Enum("india", "uk", name="nav_service_type"), default="india", nullable=False)
+    # varchar + CHECK, not an enum: a bad value is a constraint violation (409).
+    nav_service_type: Mapped[str] = mapped_column(
+        String(10), default="india", server_default="india", nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
 
@@ -110,7 +116,16 @@ class Ledger(Base):
     mutual_funds = relationship("MutualFund", back_populates="ledger")
     mf_transactions = relationship("MfTransaction", back_populates="ledger")
 
-    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_user_ledger_name"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", "name", name="uq_user_ledger_name"),
+        # Written the way PostgreSQL stores it, so a schema built from the
+        # models compares equal to one built by the migrations.
+        CheckConstraint(
+            "(nav_service_type)::text = ANY (ARRAY[('india'::character varying)::text, "
+            "('uk'::character varying)::text])",
+            name="ledgers_nav_service_type_check",
+        ),
+    )
 
 
 class Account(Base):
@@ -131,6 +146,7 @@ class Account(Base):
         ),
         nullable=False,
         default="other",
+        server_default="other",
     )
     owner: Mapped[str | None] = mapped_column(String(100), nullable=True)
     opening_balance: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0.00, nullable=False)
@@ -184,12 +200,20 @@ class Transaction(Base):
     debit: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0.00, nullable=False)
     date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    store: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    location: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    store: Mapped[str | None] = mapped_column(
+        String(200), nullable=True, comment="Optional store name where the transaction occurred"
+    )
+    location: Mapped[str | None] = mapped_column(
+        String(200), nullable=True, comment="Optional location where the transaction occurred"
+    )
     is_split: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_transfer: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    is_asset_transaction: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    is_mf_transaction: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_asset_transaction: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+    is_mf_transaction: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
     transfer_id: Mapped[UUID | None] = mapped_column(SQLUUID, nullable=True)
     transfer_type: Mapped[str | None] = mapped_column(
         Enum("source", "destination", name="transfer_type"), nullable=True
@@ -222,7 +246,10 @@ class TransactionSplit(Base):
     transaction_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("transactions.transaction_id"), nullable=False
     )
-    category_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("categories.category_id"), nullable=True)
+    category_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("categories.category_id"), nullable=True,
+        comment="Category for this split; NULL for the transfer portion of a transfer-with-fee",
+    )
     credit: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0.00, nullable=False)
     debit: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=0.00, nullable=False)
     notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -371,7 +398,13 @@ class Amc(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)  # "HDFC", "ICICI", "SBI"
     notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+    # The one timestamptz column: amc_crud writes timezone-aware values to it.
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=func.now(),
+        server_default=text("CURRENT_TIMESTAMP"),
+        comment="Timestamp when the AMC was last updated",
+    )
 
     ledger = relationship("Ledger", back_populates="amcs")
     mutual_funds = relationship("MutualFund", back_populates="amc")
@@ -391,9 +424,16 @@ class MutualFund(Base):
         Integer, ForeignKey("amcs.amc_id"), nullable=False
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)  # "HDFC Mid Cap Fund"
-    plan: Mapped[str | None] = mapped_column(String(50), nullable=True)  # "Direct Growth", "Regular Reinvestment"
-    code: Mapped[str | None] = mapped_column(String(50), nullable=True)  # Unique code for the fund
-    owner: Mapped[str | None] = mapped_column(String(100), nullable=True)  # Owner name (optional)
+    plan: Mapped[str | None] = mapped_column(
+        String(50), nullable=True, comment="Plan type (e.g., Direct Growth, Regular Reinvestment)"
+    )
+    code: Mapped[str | None] = mapped_column(
+        String(50), nullable=True, comment="Unique code for the mutual fund"
+    )
+    owner: Mapped[str | None] = mapped_column(
+        String(100), nullable=True,
+        comment="Owner name (optional) - allows same fund names for different owners",
+    )
     total_units: Mapped[Decimal] = mapped_column(
         Numeric(15, 3), default=0, nullable=False
     )  # Balance units held (3 decimal places)
@@ -416,8 +456,12 @@ class MutualFund(Base):
     external_cash_invested: Mapped[Decimal] = mapped_column(
         Numeric(15, 4), default=0, nullable=False
     )  # Total cash invested from external sources (excluding switches)
-    asset_class: Mapped[str | None] = mapped_column(String(50), nullable=True)  # Equity, Debt, Hybrid, Others
-    asset_sub_class: Mapped[str | None] = mapped_column(String(50), nullable=True)  # Sub-classification within asset class
+    asset_class: Mapped[str | None] = mapped_column(
+        String(50), nullable=True, comment="Asset class (Equity, Debt, Hybrid, Others)"
+    )
+    asset_sub_class: Mapped[str | None] = mapped_column(
+        String(50), nullable=True, comment="Asset sub-class (e.g., large cap, mid cap for equity)"
+    )
     notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
@@ -447,8 +491,8 @@ class Budget(Base):
     category_id: Mapped[int] = mapped_column(Integer, ForeignKey("categories.category_id", ondelete="CASCADE"), nullable=False)
     period: Mapped[str] = mapped_column(Enum("monthly", "yearly", name="budget_period"), nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=func.now(), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=func.now(), server_default=func.now())
 
     user = relationship("User")
     ledger = relationship("Ledger")
@@ -456,6 +500,7 @@ class Budget(Base):
 
     __table_args__ = (
         UniqueConstraint("user_id", "ledger_id", "category_id", "period", name="uq_budget_user_ledger_category_period"),
+        CheckConstraint("amount > 0", name="budgets_amount_check"),
         Index("idx_budgets_user_id", "user_id"),
         Index("idx_budgets_ledger_id", "ledger_id"),
         Index("idx_budgets_category_id", "category_id"),
@@ -478,7 +523,9 @@ class MfTransaction(Base):
     nav_per_unit: Mapped[Decimal] = mapped_column(Numeric(15, 4), nullable=False)
     total_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
     amount_excluding_charges: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
-    other_charges: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False, default=0)
+    other_charges: Mapped[Decimal] = mapped_column(
+        Numeric(15, 2), nullable=False, default=0, server_default=text("0")
+    )
     account_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("accounts.account_id"), nullable=True)
     target_fund_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("mutual_funds.mutual_fund_id"), nullable=True)
     financial_transaction_id: Mapped[int | None] = mapped_column(

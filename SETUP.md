@@ -11,8 +11,9 @@ A step-by-step guide to get Cashio running on your Mac from scratch.
 3. [Configure a Local Hostname](#configure-a-local-hostname)
 4. [Create the Environment File](#create-the-environment-file)
 5. [Run Cashio](#run-cashio)
-6. [Running the Tests](#running-the-tests)
-7. [Command Reference](#command-reference)
+6. [The Database Schema](#the-database-schema)
+7. [Running the Tests](#running-the-tests)
+8. [Command Reference](#command-reference)
 
 ---
 
@@ -153,6 +154,32 @@ Open `http://cashio.test:3000` in your browser. Both backend and frontend suppor
 
 ---
 
+## The Database Schema
+
+You never create tables by hand. Every time the backend starts (in a container or with `start-local`), it first brings the database to the schema its code needs, using the migrations in `backend/migrations/` (Alembic), and only then starts serving:
+
+- **A new, empty database** gets the whole schema.
+- **A database from an older Cashio** is upgraded in place. Take a backup before upgrading Cashio (`BACKUP_RESTORE.md`).
+- **If the upgrade cannot be done, the backend does not start.** It logs the reason (`database_upgrade_refused` or `database_upgrade_failed`) and exits; in container mode it keeps restarting, so `./cashio-stack logs backend` shows the message. Nothing in the database is changed by a failed upgrade.
+- **A database written by a newer Cashio is refused.** Run the newer Cashio, or restore a backup taken with this version or an older one.
+
+To see what an upgrade would do without changing anything:
+
+```bash
+docker compose run --rm --no-deps backend python -m app.database.migrate --check   # container mode
+```
+
+### Databases from before 26.5.0
+
+Cashio 26.5.0 introduced the migrations. Older databases carry no schema revision, so the first start on 26.5.0 or later compares the schema with what Cashio 26.4.0 had:
+
+- **It matches** (a database that 26.4.0 created itself, or an older one whose schema is the same as production's was at 26.4.0): it is adopted automatically. A database created by 26.4.0 gets a few small corrections on the way (column defaults and comments, two CHECK constraints, one column type); no data is changed.
+- **It does not match:** the backend refuses to start and lists the differences, for example a missing column. Then either:
+  - bring the old database to the 26.4.0 schema by hand, using the listed differences, and start again; or
+  - for a development database you do not need, start from an empty one: `./cashio-stack down all`, remove the `postgres_data` volume, and start again.
+
+---
+
 ## Running the Tests
 
 The backend has an automated test suite. It starts its own throwaway PostgreSQL 18 server in a temporary directory, so it needs the PostgreSQL server programs (`initdb`, `pg_ctl`) but not Docker, and it never reads or writes the database configured in `.env`.
@@ -221,3 +248,14 @@ Some tests are reported as `xfailed`. These describe known bugs: each asserts th
 | `./cashio-stack start-local`          | Start backend + frontend locally (database stays in Docker) |
 | `./cashio-stack start-local-backend`  | Start only the backend locally                              |
 | `./cashio-stack start-local-frontend` | Start only the frontend locally                             |
+
+### Database migrations
+
+The backend applies migrations by itself at startup. These commands are for looking, and for developers writing a migration.
+
+| Command                                                                   | What it does                                                         |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `./cashio-stack alembic current`                                          | Show the schema revision of the database in `.env`                   |
+| `./cashio-stack alembic history`                                          | List the migrations                                                  |
+| `./cashio-stack alembic revision --autogenerate --rev-id NNNN -m "..."` | Draft a migration from a model change (review it before committing) |
+| `python -m app.database.migrate --check` (in the backend container)       | Say what an upgrade would do, without changing anything              |

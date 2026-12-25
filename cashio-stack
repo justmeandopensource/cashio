@@ -262,7 +262,8 @@ function require_python() {
         echo "[✓] Virtual environment created" >&2
         python_cmd="$CASHIO_DIR/backend/.venv/bin/python"
     fi
-    if ! "$python_cmd" -c "import fastapi" &>/dev/null; then
+    # alembic too: a venv made before Cashio 26.5.0 has fastapi but not alembic.
+    if ! "$python_cmd" -c "import fastapi, alembic" &>/dev/null; then
         echo "[~] Installing backend dependencies..." >&2
         "${python_cmd%/bin/python}/bin/pip" install -r "$CASHIO_DIR/backend/requirements.txt" >&2 || {
             echo "[!] Failed to install dependencies." >&2
@@ -331,6 +332,21 @@ function start_local_backend() {
 
     cd "$CASHIO_DIR/backend"
     exec "$python_cmd" -m app.main
+}
+
+function run_alembic() {
+    # Alembic with the repo's .env loaded (a bare `alembic` in backend/ does not
+    # find it). The backend applies migrations itself at startup; this is for
+    # writing and inspecting them: current, history, revision --autogenerate.
+    if [[ ! -f "$CASHIO_DIR/.env" ]]; then
+        echo "[!] .env file not found at $CASHIO_DIR/.env"
+        exit 1
+    fi
+    local python_cmd
+    python_cmd=$(require_python)
+    load_env
+    cd "$CASHIO_DIR/backend"
+    exec "$python_cmd" -m alembic "$@"
 }
 
 function start_local_frontend() {
@@ -450,6 +466,10 @@ function show_help() {
     echo "  start-local-backend      Start FastAPI dev server locally (keeps db container)"
     echo "  start-local-frontend     Start Vite dev server locally"
     echo ""
+    echo "Database migrations (applied automatically when the backend starts):"
+    echo "  alembic <args>           Run Alembic with .env loaded, e.g. 'alembic current',"
+    echo "                           'alembic revision --autogenerate --rev-id 0002 -m \"...\"'"
+    echo ""
 
     echo "  help                     Show this help message"
     echo ""
@@ -497,6 +517,10 @@ case "$1" in
         ;;
     start-local-frontend)
         start_local_frontend
+        ;;
+    alembic)
+        shift
+        run_alembic "$@"
         ;;
     help|--help|-h)
         show_help

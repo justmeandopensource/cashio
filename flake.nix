@@ -62,7 +62,9 @@
               rm -rf backend/.venv
               python3 -m venv backend/.venv
             fi
-            if [ ! -d backend/.venv/lib/python3.13/site-packages/fastapi ]; then
+            # alembic: a venv from before Cashio 26.5.0 has fastapi but not alembic
+            if [ ! -d backend/.venv/lib/python3.13/site-packages/fastapi ] \
+               || [ ! -d backend/.venv/lib/python3.13/site-packages/alembic ]; then
               echo "[cashio] Installing Python dependencies..."
               backend/.venv/bin/pip install -r backend/requirements.txt
             fi

@@ -37,7 +37,8 @@ if [ -z "$VENV" ]; then
 fi
 PYTHON="$VENV/bin/python"
 
-if ! "$PYTHON" -c "import pytest" >/dev/null 2>&1; then
+# alembic too: a venv made before Cashio 26.5.0 has pytest but not alembic.
+if ! "$PYTHON" -c "import pytest, alembic" >/dev/null 2>&1; then
     echo "[+] Installing test dependencies (backend/requirements-dev.txt)..."
     "$PYTHON" -m pip install -q -r requirements-dev.txt
 fi

@@ -1,0 +1,1625 @@
+{
+ "enums": {
+  "account_subtype": [
+   "current_account",
+   "savings_account",
+   "isa",
+   "fixed_deposit",
+   "recurring_deposit",
+   "pension",
+   "gift_card",
+   "cash",
+   "fixed_asset",
+   "depreciating_asset",
+   "insurance",
+   "savings_scheme",
+   "credit_card",
+   "loan",
+   "other"
+  ],
+  "account_type": [
+   "asset",
+   "liability"
+  ],
+  "asset_transaction_type": [
+   "buy",
+   "sell"
+  ],
+  "budget_period": [
+   "monthly",
+   "yearly"
+  ],
+  "category_type": [
+   "income",
+   "expense"
+  ],
+  "mf_transaction_type": [
+   "buy",
+   "sell",
+   "switch_out",
+   "switch_in"
+  ],
+  "nav_service_type": [
+   "india",
+   "uk"
+  ],
+  "transfer_type": [
+   "source",
+   "destination"
+  ]
+ },
+ "other": [],
+ "sequences": {
+  "accounts_account_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "accounts.account_id",
+   "start": 1,
+   "type": "integer"
+  },
+  "amcs_amc_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "amcs.amc_id",
+   "start": 1,
+   "type": "integer"
+  },
+  "api_tokens_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "api_tokens.id",
+   "start": 1,
+   "type": "integer"
+  },
+  "asset_transactions_asset_transaction_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "asset_transactions.asset_transaction_id",
+   "start": 1,
+   "type": "integer"
+  },
+  "asset_types_asset_type_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "asset_types.asset_type_id",
+   "start": 1,
+   "type": "integer"
+  },
+  "budgets_budget_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "budgets.budget_id",
+   "start": 1,
+   "type": "integer"
+  },
+  "categories_category_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "categories.category_id",
+   "start": 1,
+   "type": "integer"
+  },
+  "ledgers_ledger_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "ledgers.ledger_id",
+   "start": 1,
+   "type": "integer"
+  },
+  "mf_transactions_mf_transaction_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "mf_transactions.mf_transaction_id",
+   "start": 1,
+   "type": "integer"
+  },
+  "mutual_funds_mutual_fund_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "mutual_funds.mutual_fund_id",
+   "start": 1,
+   "type": "integer"
+  },
+  "physical_assets_physical_asset_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "physical_assets.physical_asset_id",
+   "start": 1,
+   "type": "integer"
+  },
+  "refresh_tokens_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "refresh_tokens.id",
+   "start": 1,
+   "type": "integer"
+  },
+  "tags_tag_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "tags.tag_id",
+   "start": 1,
+   "type": "integer"
+  },
+  "transaction_splits_split_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "transaction_splits.split_id",
+   "start": 1,
+   "type": "integer"
+  },
+  "transaction_tags_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "transaction_tags.id",
+   "start": 1,
+   "type": "integer"
+  },
+  "transactions_transaction_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "transactions.transaction_id",
+   "start": 1,
+   "type": "integer"
+  },
+  "users_user_id_seq": {
+   "cache": 1,
+   "cycle": false,
+   "increment": 1,
+   "max": 2147483647,
+   "min": 1,
+   "owned_by": "users.user_id",
+   "start": 1,
+   "type": "integer"
+  }
+ },
+ "tables": {
+  "accounts": {
+   "column_order": [
+    "account_id",
+    "ledger_id",
+    "name",
+    "description",
+    "type",
+    "subtype",
+    "owner",
+    "opening_balance",
+    "balance",
+    "net_balance",
+    "notes",
+    "created_at",
+    "updated_at"
+   ],
+   "columns": {
+    "account_id": {
+     "comment": null,
+     "default": "nextval('accounts_account_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "balance": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "created_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "description": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(100)"
+    },
+    "ledger_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "name": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(100)"
+    },
+    "net_balance": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "notes": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(500)"
+    },
+    "opening_balance": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "owner": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(100)"
+    },
+    "subtype": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "account_subtype"
+    },
+    "type": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "account_type"
+    },
+    "updated_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    }
+   },
+   "constraints": {
+    "accounts_ledger_id_fkey": "FOREIGN KEY (ledger_id) REFERENCES ledgers(ledger_id)",
+    "accounts_pkey": "PRIMARY KEY (account_id)",
+    "uq_ledger_account_name": "UNIQUE (ledger_id, name)"
+   },
+   "indexes": {
+    "idx_accounts_ledger_subtype": "CREATE INDEX idx_accounts_ledger_subtype ON public.accounts USING btree (ledger_id, subtype)"
+   }
+  },
+  "amcs": {
+   "column_order": [
+    "amc_id",
+    "ledger_id",
+    "name",
+    "notes",
+    "created_at",
+    "updated_at"
+   ],
+   "columns": {
+    "amc_id": {
+     "comment": null,
+     "default": "nextval('amcs_amc_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "created_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "ledger_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "name": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(100)"
+    },
+    "notes": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(500)"
+    },
+    "updated_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    }
+   },
+   "constraints": {
+    "amcs_ledger_id_fkey": "FOREIGN KEY (ledger_id) REFERENCES ledgers(ledger_id)",
+    "amcs_pkey": "PRIMARY KEY (amc_id)",
+    "uq_ledger_amc_name": "UNIQUE (ledger_id, name)"
+   },
+   "indexes": {
+    "idx_amcs_ledger_id": "CREATE INDEX idx_amcs_ledger_id ON public.amcs USING btree (ledger_id)"
+   }
+  },
+  "api_tokens": {
+   "column_order": [
+    "id",
+    "user_id",
+    "token_hash",
+    "name",
+    "last4",
+    "revoked",
+    "last_used_at",
+    "expires_at",
+    "created_at"
+   ],
+   "columns": {
+    "created_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "expires_at": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "timestamp without time zone"
+    },
+    "id": {
+     "comment": null,
+     "default": "nextval('api_tokens_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "last4": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(4)"
+    },
+    "last_used_at": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "timestamp without time zone"
+    },
+    "name": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(100)"
+    },
+    "revoked": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "boolean"
+    },
+    "token_hash": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(64)"
+    },
+    "user_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    }
+   },
+   "constraints": {
+    "api_tokens_pkey": "PRIMARY KEY (id)",
+    "api_tokens_token_hash_key": "UNIQUE (token_hash)",
+    "api_tokens_user_id_fkey": "FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE"
+   },
+   "indexes": {
+    "idx_api_tokens_token_hash": "CREATE INDEX idx_api_tokens_token_hash ON public.api_tokens USING btree (token_hash)",
+    "idx_api_tokens_user_id": "CREATE INDEX idx_api_tokens_user_id ON public.api_tokens USING btree (user_id)"
+   }
+  },
+  "asset_transactions": {
+   "column_order": [
+    "asset_transaction_id",
+    "ledger_id",
+    "physical_asset_id",
+    "transaction_type",
+    "quantity",
+    "price_per_unit",
+    "total_amount",
+    "account_id",
+    "financial_transaction_id",
+    "transaction_date",
+    "notes",
+    "created_at"
+   ],
+   "columns": {
+    "account_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "asset_transaction_id": {
+     "comment": null,
+     "default": "nextval('asset_transactions_asset_transaction_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "created_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "financial_transaction_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "ledger_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "notes": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(500)"
+    },
+    "physical_asset_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "price_per_unit": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "quantity": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,6)"
+    },
+    "total_amount": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "transaction_date": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "transaction_type": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "asset_transaction_type"
+    }
+   },
+   "constraints": {
+    "asset_transactions_account_id_fkey": "FOREIGN KEY (account_id) REFERENCES accounts(account_id)",
+    "asset_transactions_financial_transaction_id_fkey": "FOREIGN KEY (financial_transaction_id) REFERENCES transactions(transaction_id)",
+    "asset_transactions_ledger_id_fkey": "FOREIGN KEY (ledger_id) REFERENCES ledgers(ledger_id)",
+    "asset_transactions_physical_asset_id_fkey": "FOREIGN KEY (physical_asset_id) REFERENCES physical_assets(physical_asset_id)",
+    "asset_transactions_pkey": "PRIMARY KEY (asset_transaction_id)"
+   },
+   "indexes": {
+    "idx_asset_transactions_account_id": "CREATE INDEX idx_asset_transactions_account_id ON public.asset_transactions USING btree (account_id)",
+    "idx_asset_transactions_asset_id": "CREATE INDEX idx_asset_transactions_asset_id ON public.asset_transactions USING btree (physical_asset_id)",
+    "idx_asset_transactions_date": "CREATE INDEX idx_asset_transactions_date ON public.asset_transactions USING btree (transaction_date)",
+    "idx_asset_transactions_financial_transaction_id": "CREATE INDEX idx_asset_transactions_financial_transaction_id ON public.asset_transactions USING btree (financial_transaction_id)",
+    "idx_asset_transactions_ledger_id": "CREATE INDEX idx_asset_transactions_ledger_id ON public.asset_transactions USING btree (ledger_id)"
+   }
+  },
+  "asset_types": {
+   "column_order": [
+    "asset_type_id",
+    "ledger_id",
+    "name",
+    "unit_name",
+    "unit_symbol",
+    "description",
+    "created_at"
+   ],
+   "columns": {
+    "asset_type_id": {
+     "comment": null,
+     "default": "nextval('asset_types_asset_type_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "created_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "description": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(500)"
+    },
+    "ledger_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "name": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(100)"
+    },
+    "unit_name": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(50)"
+    },
+    "unit_symbol": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(10)"
+    }
+   },
+   "constraints": {
+    "asset_types_ledger_id_fkey": "FOREIGN KEY (ledger_id) REFERENCES ledgers(ledger_id)",
+    "asset_types_pkey": "PRIMARY KEY (asset_type_id)",
+    "uq_ledger_asset_type_name": "UNIQUE (ledger_id, name)"
+   },
+   "indexes": {
+    "idx_asset_types_ledger_id": "CREATE INDEX idx_asset_types_ledger_id ON public.asset_types USING btree (ledger_id)"
+   }
+  },
+  "budgets": {
+   "column_order": [
+    "budget_id",
+    "user_id",
+    "ledger_id",
+    "category_id",
+    "period",
+    "amount",
+    "created_at",
+    "updated_at"
+   ],
+   "columns": {
+    "amount": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "budget_id": {
+     "comment": null,
+     "default": "nextval('budgets_budget_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "category_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "created_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "ledger_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "period": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "budget_period"
+    },
+    "updated_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "user_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    }
+   },
+   "constraints": {
+    "budgets_category_id_fkey": "FOREIGN KEY (category_id) REFERENCES categories(category_id) ON DELETE CASCADE",
+    "budgets_ledger_id_fkey": "FOREIGN KEY (ledger_id) REFERENCES ledgers(ledger_id) ON DELETE CASCADE",
+    "budgets_pkey": "PRIMARY KEY (budget_id)",
+    "budgets_user_id_fkey": "FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE",
+    "uq_budget_user_ledger_category_period": "UNIQUE (user_id, ledger_id, category_id, period)"
+   },
+   "indexes": {
+    "idx_budgets_category_id": "CREATE INDEX idx_budgets_category_id ON public.budgets USING btree (category_id)",
+    "idx_budgets_ledger_id": "CREATE INDEX idx_budgets_ledger_id ON public.budgets USING btree (ledger_id)",
+    "idx_budgets_user_id": "CREATE INDEX idx_budgets_user_id ON public.budgets USING btree (user_id)"
+   }
+  },
+  "categories": {
+   "column_order": [
+    "category_id",
+    "user_id",
+    "parent_category_id",
+    "name",
+    "type",
+    "is_group"
+   ],
+   "columns": {
+    "category_id": {
+     "comment": null,
+     "default": "nextval('categories_category_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "is_group": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "boolean"
+    },
+    "name": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(100)"
+    },
+    "parent_category_id": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "integer"
+    },
+    "type": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "category_type"
+    },
+    "user_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    }
+   },
+   "constraints": {
+    "categories_parent_category_id_fkey": "FOREIGN KEY (parent_category_id) REFERENCES categories(category_id)",
+    "categories_pkey": "PRIMARY KEY (category_id)",
+    "categories_user_id_fkey": "FOREIGN KEY (user_id) REFERENCES users(user_id)",
+    "uq_parent_category_name": "UNIQUE (parent_category_id, name)"
+   },
+   "indexes": {}
+  },
+  "ledgers": {
+   "column_order": [
+    "ledger_id",
+    "user_id",
+    "name",
+    "description",
+    "currency_symbol",
+    "notes",
+    "nav_service_type",
+    "created_at",
+    "updated_at"
+   ],
+   "columns": {
+    "created_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "currency_symbol": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(10)"
+    },
+    "description": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(100)"
+    },
+    "ledger_id": {
+     "comment": null,
+     "default": "nextval('ledgers_ledger_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "name": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(100)"
+    },
+    "nav_service_type": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "nav_service_type"
+    },
+    "notes": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(500)"
+    },
+    "updated_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "user_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    }
+   },
+   "constraints": {
+    "ledgers_pkey": "PRIMARY KEY (ledger_id)",
+    "ledgers_user_id_fkey": "FOREIGN KEY (user_id) REFERENCES users(user_id)",
+    "uq_user_ledger_name": "UNIQUE (user_id, name)"
+   },
+   "indexes": {}
+  },
+  "mf_transactions": {
+   "column_order": [
+    "mf_transaction_id",
+    "ledger_id",
+    "mutual_fund_id",
+    "transaction_type",
+    "units",
+    "nav_per_unit",
+    "total_amount",
+    "amount_excluding_charges",
+    "other_charges",
+    "account_id",
+    "target_fund_id",
+    "financial_transaction_id",
+    "linked_charge_transaction_id",
+    "transaction_date",
+    "notes",
+    "created_at",
+    "linked_transaction_id",
+    "realized_gain",
+    "cost_basis_of_units_sold"
+   ],
+   "columns": {
+    "account_id": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "integer"
+    },
+    "amount_excluding_charges": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "cost_basis_of_units_sold": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "numeric(15,2)"
+    },
+    "created_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "financial_transaction_id": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "integer"
+    },
+    "ledger_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "linked_charge_transaction_id": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "integer"
+    },
+    "linked_transaction_id": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "integer"
+    },
+    "mf_transaction_id": {
+     "comment": null,
+     "default": "nextval('mf_transactions_mf_transaction_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "mutual_fund_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "nav_per_unit": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,4)"
+    },
+    "notes": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(500)"
+    },
+    "other_charges": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "realized_gain": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "numeric(15,2)"
+    },
+    "target_fund_id": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "integer"
+    },
+    "total_amount": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "transaction_date": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "transaction_type": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "mf_transaction_type"
+    },
+    "units": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,3)"
+    }
+   },
+   "constraints": {
+    "mf_transactions_account_id_fkey": "FOREIGN KEY (account_id) REFERENCES accounts(account_id)",
+    "mf_transactions_financial_transaction_id_fkey": "FOREIGN KEY (financial_transaction_id) REFERENCES transactions(transaction_id)",
+    "mf_transactions_ledger_id_fkey": "FOREIGN KEY (ledger_id) REFERENCES ledgers(ledger_id)",
+    "mf_transactions_linked_charge_transaction_id_fkey": "FOREIGN KEY (linked_charge_transaction_id) REFERENCES transactions(transaction_id)",
+    "mf_transactions_mutual_fund_id_fkey": "FOREIGN KEY (mutual_fund_id) REFERENCES mutual_funds(mutual_fund_id)",
+    "mf_transactions_pkey": "PRIMARY KEY (mf_transaction_id)",
+    "mf_transactions_target_fund_id_fkey": "FOREIGN KEY (target_fund_id) REFERENCES mutual_funds(mutual_fund_id)"
+   },
+   "indexes": {
+    "idx_mf_transactions_account_id": "CREATE INDEX idx_mf_transactions_account_id ON public.mf_transactions USING btree (account_id)",
+    "idx_mf_transactions_date": "CREATE INDEX idx_mf_transactions_date ON public.mf_transactions USING btree (transaction_date)",
+    "idx_mf_transactions_financial_transaction_id": "CREATE INDEX idx_mf_transactions_financial_transaction_id ON public.mf_transactions USING btree (financial_transaction_id)",
+    "idx_mf_transactions_ledger_id": "CREATE INDEX idx_mf_transactions_ledger_id ON public.mf_transactions USING btree (ledger_id)",
+    "idx_mf_transactions_linked_charge_transaction_id": "CREATE INDEX idx_mf_transactions_linked_charge_transaction_id ON public.mf_transactions USING btree (linked_charge_transaction_id)",
+    "idx_mf_transactions_linked_transaction_id": "CREATE INDEX idx_mf_transactions_linked_transaction_id ON public.mf_transactions USING btree (linked_transaction_id)",
+    "idx_mf_transactions_mutual_fund_id": "CREATE INDEX idx_mf_transactions_mutual_fund_id ON public.mf_transactions USING btree (mutual_fund_id)",
+    "idx_mf_transactions_target_fund_id": "CREATE INDEX idx_mf_transactions_target_fund_id ON public.mf_transactions USING btree (target_fund_id)"
+   }
+  },
+  "mutual_funds": {
+   "column_order": [
+    "mutual_fund_id",
+    "ledger_id",
+    "amc_id",
+    "name",
+    "plan",
+    "code",
+    "owner",
+    "total_units",
+    "average_cost_per_unit",
+    "latest_nav",
+    "last_nav_update",
+    "current_value",
+    "total_realized_gain",
+    "total_invested_cash",
+    "external_cash_invested",
+    "asset_class",
+    "asset_sub_class",
+    "notes",
+    "created_at",
+    "updated_at"
+   ],
+   "columns": {
+    "amc_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "asset_class": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(50)"
+    },
+    "asset_sub_class": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(50)"
+    },
+    "average_cost_per_unit": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,4)"
+    },
+    "code": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(50)"
+    },
+    "created_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "current_value": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "external_cash_invested": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,4)"
+    },
+    "last_nav_update": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "timestamp without time zone"
+    },
+    "latest_nav": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,4)"
+    },
+    "ledger_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "mutual_fund_id": {
+     "comment": null,
+     "default": "nextval('mutual_funds_mutual_fund_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "name": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(100)"
+    },
+    "notes": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(500)"
+    },
+    "owner": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(100)"
+    },
+    "plan": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(50)"
+    },
+    "total_invested_cash": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,4)"
+    },
+    "total_realized_gain": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,4)"
+    },
+    "total_units": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,3)"
+    },
+    "updated_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    }
+   },
+   "constraints": {
+    "mutual_funds_amc_id_fkey": "FOREIGN KEY (amc_id) REFERENCES amcs(amc_id)",
+    "mutual_funds_ledger_id_fkey": "FOREIGN KEY (ledger_id) REFERENCES ledgers(ledger_id)",
+    "mutual_funds_pkey": "PRIMARY KEY (mutual_fund_id)"
+   },
+   "indexes": {
+    "idx_mutual_funds_amc_id": "CREATE INDEX idx_mutual_funds_amc_id ON public.mutual_funds USING btree (amc_id)",
+    "idx_mutual_funds_ledger_id": "CREATE INDEX idx_mutual_funds_ledger_id ON public.mutual_funds USING btree (ledger_id)",
+    "idx_mutual_funds_ledger_name_owner": "CREATE UNIQUE INDEX idx_mutual_funds_ledger_name_owner ON public.mutual_funds USING btree (ledger_id, name, COALESCE(owner, ''::character varying))"
+   }
+  },
+  "physical_assets": {
+   "column_order": [
+    "physical_asset_id",
+    "ledger_id",
+    "asset_type_id",
+    "name",
+    "total_quantity",
+    "average_cost_per_unit",
+    "latest_price_per_unit",
+    "last_price_update",
+    "current_value",
+    "notes",
+    "created_at",
+    "updated_at"
+   ],
+   "columns": {
+    "asset_type_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "average_cost_per_unit": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "created_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "current_value": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "last_price_update": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "timestamp without time zone"
+    },
+    "latest_price_per_unit": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "ledger_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "name": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(100)"
+    },
+    "notes": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(500)"
+    },
+    "physical_asset_id": {
+     "comment": null,
+     "default": "nextval('physical_assets_physical_asset_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "total_quantity": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,6)"
+    },
+    "updated_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    }
+   },
+   "constraints": {
+    "physical_assets_asset_type_id_fkey": "FOREIGN KEY (asset_type_id) REFERENCES asset_types(asset_type_id)",
+    "physical_assets_ledger_id_fkey": "FOREIGN KEY (ledger_id) REFERENCES ledgers(ledger_id)",
+    "physical_assets_pkey": "PRIMARY KEY (physical_asset_id)",
+    "uq_ledger_physical_asset_name": "UNIQUE (ledger_id, name)"
+   },
+   "indexes": {
+    "idx_physical_assets_asset_type_id": "CREATE INDEX idx_physical_assets_asset_type_id ON public.physical_assets USING btree (asset_type_id)",
+    "idx_physical_assets_ledger_id": "CREATE INDEX idx_physical_assets_ledger_id ON public.physical_assets USING btree (ledger_id)"
+   }
+  },
+  "refresh_tokens": {
+   "column_order": [
+    "id",
+    "user_id",
+    "token_hash",
+    "expires_at",
+    "created_at"
+   ],
+   "columns": {
+    "created_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "expires_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "id": {
+     "comment": null,
+     "default": "nextval('refresh_tokens_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "token_hash": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(64)"
+    },
+    "user_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    }
+   },
+   "constraints": {
+    "refresh_tokens_pkey": "PRIMARY KEY (id)",
+    "refresh_tokens_token_hash_key": "UNIQUE (token_hash)",
+    "refresh_tokens_user_id_fkey": "FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE"
+   },
+   "indexes": {
+    "idx_refresh_tokens_token_hash": "CREATE INDEX idx_refresh_tokens_token_hash ON public.refresh_tokens USING btree (token_hash)",
+    "idx_refresh_tokens_user_id": "CREATE INDEX idx_refresh_tokens_user_id ON public.refresh_tokens USING btree (user_id)"
+   }
+  },
+  "tags": {
+   "column_order": [
+    "tag_id",
+    "user_id",
+    "name"
+   ],
+   "columns": {
+    "name": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(50)"
+    },
+    "tag_id": {
+     "comment": null,
+     "default": "nextval('tags_tag_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "user_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    }
+   },
+   "constraints": {
+    "tags_pkey": "PRIMARY KEY (tag_id)",
+    "tags_user_id_fkey": "FOREIGN KEY (user_id) REFERENCES users(user_id)",
+    "uq_user_tag_name": "UNIQUE (user_id, name)"
+   },
+   "indexes": {}
+  },
+  "transaction_splits": {
+   "column_order": [
+    "split_id",
+    "transaction_id",
+    "category_id",
+    "credit",
+    "debit",
+    "notes"
+   ],
+   "columns": {
+    "category_id": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "integer"
+    },
+    "credit": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "debit": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "notes": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(500)"
+    },
+    "split_id": {
+     "comment": null,
+     "default": "nextval('transaction_splits_split_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "transaction_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    }
+   },
+   "constraints": {
+    "transaction_splits_category_id_fkey": "FOREIGN KEY (category_id) REFERENCES categories(category_id)",
+    "transaction_splits_pkey": "PRIMARY KEY (split_id)",
+    "transaction_splits_transaction_id_fkey": "FOREIGN KEY (transaction_id) REFERENCES transactions(transaction_id)"
+   },
+   "indexes": {}
+  },
+  "transaction_tags": {
+   "column_order": [
+    "id",
+    "transaction_id",
+    "tag_id"
+   ],
+   "columns": {
+    "id": {
+     "comment": null,
+     "default": "nextval('transaction_tags_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "tag_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "transaction_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    }
+   },
+   "constraints": {
+    "transaction_tags_pkey": "PRIMARY KEY (id)",
+    "transaction_tags_tag_id_fkey": "FOREIGN KEY (tag_id) REFERENCES tags(tag_id) ON DELETE CASCADE",
+    "transaction_tags_transaction_id_fkey": "FOREIGN KEY (transaction_id) REFERENCES transactions(transaction_id) ON DELETE CASCADE",
+    "uq_transaction_tag": "UNIQUE (transaction_id, tag_id)"
+   },
+   "indexes": {
+    "idx_transaction_tags_tag_id": "CREATE INDEX idx_transaction_tags_tag_id ON public.transaction_tags USING btree (tag_id)",
+    "idx_transaction_tags_transaction_id": "CREATE INDEX idx_transaction_tags_transaction_id ON public.transaction_tags USING btree (transaction_id)",
+    "idx_transaction_tags_transaction_id_tag_id": "CREATE INDEX idx_transaction_tags_transaction_id_tag_id ON public.transaction_tags USING btree (transaction_id, tag_id)"
+   }
+  },
+  "transactions": {
+   "column_order": [
+    "transaction_id",
+    "account_id",
+    "category_id",
+    "credit",
+    "debit",
+    "date",
+    "notes",
+    "store",
+    "location",
+    "is_split",
+    "is_transfer",
+    "is_asset_transaction",
+    "is_mf_transaction",
+    "transfer_id",
+    "transfer_type",
+    "created_at"
+   ],
+   "columns": {
+    "account_id": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "integer"
+    },
+    "category_id": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "integer"
+    },
+    "created_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "credit": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "date": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "debit": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "numeric(15,2)"
+    },
+    "is_asset_transaction": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "boolean"
+    },
+    "is_mf_transaction": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "boolean"
+    },
+    "is_split": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "boolean"
+    },
+    "is_transfer": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "boolean"
+    },
+    "location": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(200)"
+    },
+    "notes": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(500)"
+    },
+    "store": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "character varying(200)"
+    },
+    "transaction_id": {
+     "comment": null,
+     "default": "nextval('transactions_transaction_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "transfer_id": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "uuid"
+    },
+    "transfer_type": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "transfer_type"
+    }
+   },
+   "constraints": {
+    "transactions_account_id_fkey": "FOREIGN KEY (account_id) REFERENCES accounts(account_id)",
+    "transactions_category_id_fkey": "FOREIGN KEY (category_id) REFERENCES categories(category_id)",
+    "transactions_pkey": "PRIMARY KEY (transaction_id)"
+   },
+   "indexes": {
+    "idx_transactions_account_id": "CREATE INDEX idx_transactions_account_id ON public.transactions USING btree (account_id)",
+    "idx_transactions_account_id_date": "CREATE INDEX idx_transactions_account_id_date ON public.transactions USING btree (account_id, date)",
+    "idx_transactions_category_id": "CREATE INDEX idx_transactions_category_id ON public.transactions USING btree (category_id)",
+    "idx_transactions_date": "CREATE INDEX idx_transactions_date ON public.transactions USING btree (date)",
+    "idx_transactions_is_asset_transaction": "CREATE INDEX idx_transactions_is_asset_transaction ON public.transactions USING btree (is_asset_transaction)",
+    "idx_transactions_is_mf_transaction": "CREATE INDEX idx_transactions_is_mf_transaction ON public.transactions USING btree (is_mf_transaction)"
+   }
+  },
+  "users": {
+   "column_order": [
+    "user_id",
+    "full_name",
+    "username",
+    "email",
+    "hashed_password",
+    "default_ledger_id",
+    "created_at",
+    "updated_at"
+   ],
+   "columns": {
+    "created_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "default_ledger_id": {
+     "comment": null,
+     "default": null,
+     "nullable": true,
+     "type": "integer"
+    },
+    "email": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(100)"
+    },
+    "full_name": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(100)"
+    },
+    "hashed_password": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(100)"
+    },
+    "updated_at": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "timestamp without time zone"
+    },
+    "user_id": {
+     "comment": null,
+     "default": "nextval('users_user_id_seq'::regclass)",
+     "nullable": false,
+     "type": "integer"
+    },
+    "username": {
+     "comment": null,
+     "default": null,
+     "nullable": false,
+     "type": "character varying(50)"
+    }
+   },
+   "constraints": {
+    "users_default_ledger_id_fkey": "FOREIGN KEY (default_ledger_id) REFERENCES ledgers(ledger_id) ON DELETE SET NULL",
+    "users_email_key": "UNIQUE (email)",
+    "users_pkey": "PRIMARY KEY (user_id)",
+    "users_username_key": "UNIQUE (username)"
+   },
+   "indexes": {}
+  }
+ }
+}

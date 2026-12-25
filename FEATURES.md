@@ -106,7 +106,7 @@ Cashio is a full-stack personal finance management application supporting multi-
 ## Profile & System
 - Update name, email; change password
 - **Database backup:** create, list, download, delete, and upload backups (browser login only; API tokens get 401)
-- **Database restore:** restore from any saved backup file (browser login only). The backup is loaded and validated in a scratch database, the current data is saved as a `_pre-restore` backup, then the databases are swapped by rename; a failed restore leaves the current data unchanged
+- **Database restore:** restore from any saved backup file (browser login only). The backup is loaded and validated in a scratch database, the current data is saved as a `_pre-restore` backup, then the databases are swapped by rename; a failed restore leaves the current data unchanged. A backup from an older Cashio is upgraded to the current schema in the scratch database first; one from a newer Cashio is refused
 - **Integrity report** (`GET /ledger/{id}/integrity`, browser login or API token; API only, no UI page): read-only check of a ledger. Recomputes account balances, mutual-fund units/invested cash/realised gain and physical-asset quantities from their transactions, and checks transfer pairs, split sums, MF and asset cash legs, links and ownership. Returns `ok`, error and warning counts by code, and each finding with its stored and expected values
 - View API and system version info
 
@@ -114,6 +114,7 @@ Cashio is a full-stack personal finance management application supporting multi-
 
 ## Platform Capabilities
 - **Multi-ledger isolation** — data is fully scoped per ledger per user
+- **Automatic schema upgrades** — the backend upgrades the database schema (Alembic migrations) before it starts serving, in one transaction; if it cannot, it refuses to start and changes nothing. Databases from before 26.5.0 are adopted when their schema is the 26.4.0 one
 - **Dark mode** — full light/dark theme support
 - **Responsive design** — works on mobile and desktop
 - **Optimistic UI** — instant feedback on deletions with rollback on error

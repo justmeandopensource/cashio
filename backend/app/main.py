@@ -1,3 +1,4 @@
+import sys
 import time
 from contextlib import asynccontextmanager
 
@@ -11,10 +12,9 @@ from slowapi.errors import RateLimitExceeded
 from sqlalchemy.exc import IntegrityError, OperationalError
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from app.database.connection import Base, engine
+from app.database.migrate import MigrationError, check_at_head, upgrade_database
 from app.logging_config import configure_logging
 from app.maintenance import MaintenanceGateMiddleware
-from app.models import model
 from app.rate_limit import limiter
 from app.repositories.settings import settings
 
@@ -62,7 +62,11 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("app_startup")
-    Base.metadata.create_all(bind=engine)
+    # Check only; the upgrade itself runs in the __main__ block below, before
+    # uvicorn starts. Raises (and so refuses to serve) if the schema is not at
+    # this code's head revision.
+    revision = check_at_head()
+    logger.info("schema_at_head", revision=revision)
     start_scheduler()
     yield
     stop_scheduler()
@@ -129,6 +133,18 @@ app.include_router(integrity_router)
 app.include_router(system_router)
 
 if __name__ == "__main__":
+    # Upgrade the database before listening. This runs once, in the process
+    # that starts uvicorn (the reloader's parent), never on a code reload. On
+    # failure the process exits, so the container restart-loops visibly
+    # instead of serving a schema it does not match.
+    try:
+        upgrade_database()
+    except MigrationError as exc:
+        logger.error("database_upgrade_refused", error=str(exc))
+        sys.exit(1)
+    except Exception:
+        logger.exception("database_upgrade_failed")
+        sys.exit(1)
     uvicorn.run(
         "app.main:app",
         host="0.0.0.0",
