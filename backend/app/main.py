@@ -30,6 +30,7 @@ from app.routers.budget_router import budget_router
 from app.routers.fund_flow_router import fund_flow_router
 from app.routers.category_router import category_router
 from app.routers.insights_router import insights_router
+from app.routers.integrity_router import integrity_router
 from app.routers.ledger_router import ledger_router
 from app.routers.mutual_funds_router import mutual_funds_router
 from app.routers.net_worth_router import net_worth_router
@@ -124,6 +125,7 @@ app.include_router(net_worth_router)
 app.include_router(budget_router)
 app.include_router(search_router)
 app.include_router(fund_flow_router)
+app.include_router(integrity_router)
 app.include_router(system_router)
 
 if __name__ == "__main__":

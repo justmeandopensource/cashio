@@ -6,7 +6,7 @@ The backups described below stay on the Cashio host, in the `backups_data` Docke
 
 Separately, a host-level systemd job copies the database off the host every night:
 - encrypted with age;
-- stored in a Backblaze B2 bucket with Object Lock (daily, monthly and yearly tiers);
+- stored in a Backblaze B2 bucket with Object Lock (daily and weekly tiers);
 - a weekly restore check proves the copies restore;
 - failures and a weekly summary are alerted on Telegram.
 
@@ -88,6 +88,7 @@ After a successful restore:
 1. Your existing session tokens are invalidated (database changed).
 2. A **"Restore Complete"** modal appears in the UI.
 3. Click **"Go to Login"** to navigate to the login page and sign in.
+4. Check the restored data with the integrity report, once per ledger: `GET /ledger/{ledger_id}/integrity` (browser login or API token). It is read-only. `"ok": true` means no errors; warnings list known legacy quirks and rounding differences. Compare `summary.by_code` with a report taken before the restore: new errors mean the restored copy differs from what was expected. See `CLAUDE.md`, "Integrity report", for what each check means.
 
 ## Version Portability
 
