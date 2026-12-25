@@ -11,7 +11,8 @@ A step-by-step guide to get Cashio running on your Mac from scratch.
 3. [Configure a Local Hostname](#configure-a-local-hostname)
 4. [Create the Environment File](#create-the-environment-file)
 5. [Run Cashio](#run-cashio)
-6. [Command Reference](#command-reference)
+6. [Running the Tests](#running-the-tests)
+7. [Command Reference](#command-reference)
 
 ---
 
@@ -152,6 +153,43 @@ Open `http://cashio.test:3000` in your browser. Both backend and frontend suppor
 
 ---
 
+## Running the Tests
+
+The backend has an automated test suite. It starts its own throwaway PostgreSQL 18 server in a temporary directory, so it needs the PostgreSQL server programs (`initdb`, `pg_ctl`) but not Docker, and it never reads or writes the database configured in `.env`.
+
+```bash
+./run-tests                           # everything, about half a minute
+./run-tests tests/test_transfers.py   # one file
+./run-tests -k "fee and put"          # tests whose name matches
+```
+
+The script uses `backend/.venv` (it creates it if missing) and installs the test dependencies from `backend/requirements-dev.txt` on first use. Arguments are passed on to pytest.
+
+**Where PostgreSQL comes from**
+
+- **Nix dev shell** (`nix develop`): nothing to do, PostgreSQL 18 is on the `PATH`.
+- **macOS with Homebrew:** `brew install postgresql@18`, then
+
+  ```bash
+  CASHIO_TEST_PG_BIN="$(brew --prefix postgresql@18)/bin" ./run-tests
+  ```
+
+  The server does not need to be started as a service; the tests start their own copy.
+- **A container instead:** start a disposable PostgreSQL on a port other than Cashio's and point the tests at it. The database name must start with `cashio_test`, and everything in it is deleted.
+
+  ```bash
+  docker run --rm -d --name cashio-test-db -p 127.0.0.1:55432:5432 \
+    -e POSTGRES_USER=cashio_test -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=cashio_test postgres:18-alpine
+  TEST_DATABASE_URL=postgresql://cashio_test:pw@127.0.0.1:55432/cashio_test ./run-tests
+  docker stop cashio-test-db
+  ```
+
+The tests refuse to run against a database whose name does not start with `cashio_test` or that is not on this machine.
+
+Some tests are reported as `xfailed`. These describe known bugs: each asserts the correct behaviour and is expected to fail until the bug is fixed. A run is healthy when it ends with only `passed` and `xfailed`.
+
+---
+
 ## Command Reference
 
 ### Service management
@@ -168,6 +206,13 @@ Open `http://cashio.test:3000` in your browser. Both backend and frontend suppor
 | `./cashio-stack status`         | Show container and local dev server status |
 | `./cashio-stack logs backend`   | Follow logs for the backend container      |
 | `./cashio-stack logs frontend`  | Follow logs for the frontend container     |
+
+### Tests
+
+| Command                              | What it does                                              |
+| ------------------------------------ | --------------------------------------------------------- |
+| `./run-tests`                        | Run the backend test suite on a throwaway PostgreSQL 18   |
+| `./run-tests tests/test_transfers.py` | Run one test file (any pytest arguments are passed on)    |
 
 ### Local dev mode
 

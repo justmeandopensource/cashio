@@ -44,6 +44,27 @@ python -m app.main          # Start FastAPI with auto-reload
 python run_migrations.py    # Run SQL migrations (no-op: see Architecture note)
 ```
 
+### Tests
+
+```bash
+./run-tests                                        # whole backend suite (about 25 s)
+./run-tests tests/test_transfers.py                # one file
+./run-tests -k "fee and put"                       # by name
+./run-tests tests/test_known_bugs.py --runxfail    # show what each known bug does today
+./run-tests --cov=app                              # with coverage
+CASHIO_TEST_KEEP_PG=1 ./run-tests -x               # leave the test database up; prints the psql command
+```
+
+`./run-tests` runs pytest from `backend/` with `backend/.venv` and starts its own throwaway Postgres 18. It needs `initdb` and `pg_ctl`, which the Nix dev shell provides. `nix develop --command ./run-tests` does not work (the shell hook ends in `exec zsh`); outside the dev shell use:
+
+```bash
+CASHIO_TEST_PG_BIN="$(nix build --no-link --print-out-paths 'nixpkgs#postgresql_18^out')/bin" \
+LD_LIBRARY_PATH="$(nix build --no-link --print-out-paths nixpkgs#stdenv.cc.cc.lib)/lib" \
+./run-tests
+```
+
+See "Testing" below for the rules.
+
 ### Versioning
 
 ```bash
@@ -140,6 +161,33 @@ Protected routes require JWT; the axios instance injects the bearer token from Z
 
   Installed by hand per host; see that README. On the production host the script lives in `/opt/cashio-offsite/` and its config in `/etc/cashio-offsite/`.
 - Frontend is built with Vite and served via Nginx in production. `nginx.conf.template` is rendered at container startup via `entrypoint.sh` to inject runtime env vars.
+
+## Testing
+
+The backend has a pytest suite in `backend/tests/`, run with `./run-tests` (see Development Commands). It runs the real app in-process (`TestClient`) against a real Postgres 18. Test dependencies are pinned in `backend/requirements-dev.txt`; pytest settings are in `backend/pyproject.toml`. There are no frontend tests.
+
+**The database.** By default the suite runs `initdb` into a temp dir (`/tmp/cashio-pgtest-*`), starts Postgres on `127.0.0.1:<free port>` with durability off, and removes it at the end (`tests/support/pg.py`). A run killed with SIGKILL leaves the cluster behind; the next run stops and removes it.
+- Binaries are looked up in `CASHIO_TEST_PG_BIN`, then `PATH`, then `pg_config --bindir`, then `/usr/lib/postgresql/*/bin`.
+- `TEST_DATABASE_URL=postgresql://user:pw@127.0.0.1:port/cashio_test...` uses an existing database instead (CI service container, or a disposable container on another port; never the compose `db`). Its `public` schema is dropped and recreated at the start.
+- The suite refuses to start unless the database name starts with `cashio_test` and the host is loopback (`CASHIO_TEST_ALLOW_REMOTE_DB=1` lifts the host rule). `tests/support/env.py` puts the test settings into the environment before `app` is imported, and environment variables win over `.env`, so the real database cannot be reached.
+- The schema is built in one place, `tests/support/db.py:create_schema` (`create_all` today; `alembic upgrade head` once `backend/alembic.ini` exists).
+
+**Switched off in tests** (`tests/conftest.py`, the `client` fixture): the scheduler (`SCHEDULER_ENABLED=false`), the NAV fetchers (they raise, so no test can reach the network), the login rate limit (one test in `test_auth.py` turns it on), and bcrypt cost (4 rounds). `BACKUP_DIR` is a temp dir.
+
+**Isolation.** Before every test `Db.reset()` empties every model table and restarts the id sequences, in one statement. Rolling a test back is not possible because the app commits several times per request. A module marked `@pytest.mark.shared_db` (only `test_golden_scenario.py`) builds its data once and only reads. The `world` fixtures (`world`, `world2`, `mf_world`, `asset_world`, `bob_world`, `full_world`) are built through the API the first time and replayed from a copy of those rows afterwards (`tests/support/replay.py`); `CASHIO_TEST_NO_REPLAY=1` turns the replay off and must give the same results.
+
+**Rules for tests**
+- Change data only through the HTTP API, using `tests/support/factories.py`. SQL (the `db` fixture) is for reading results back and for planting legacy or faulty rows the API no longer lets anyone create.
+- Compare money as `Decimal`, never as float (`tests.support.api.D` converts JSON numbers).
+- Wrap every refused request in `with db.unchanged():`. It fingerprints every table, which is how "all checks run before any write" is tested.
+- The integrity guard runs after every test that passed: every ledger's integrity report must have no error and no warning. A test that leaves a warning on purpose declares it with `@pytest.mark.expect_warnings(code=count)`; a test that plants faults is marked `@pytest.mark.no_integrity_guard`. Mid-test, use `assert_integrity_clean(api, ledger_id)`.
+- Known bugs live in `tests/test_known_bugs.py` as `xfail(strict=True, raises=AssertionError)` tests that assert the correct values. Fixing a bug turns its test into an unexpected pass, which fails the run: remove the marker and move the test to the module for its area. Never weaken an expectation to make a test pass; a wrong result that is not being fixed now becomes a known-bug test.
+- `tests/support/golden.py` is one 20-step history with every resulting balance and counter worked out by hand. A change to its expected values needs a reason in the commit message.
+- Every integrity finding code needs a planted case in `tests/test_integrity_faults.py` (`FAULTS`); a meta-test compares that table with the codes in `integrity_service.py`.
+- A change to a write path starts with a failing test.
+- No test may use the network or the scheduler, or depend on name ordering (the test cluster uses the `C` locale).
+
+**Not covered yet:** insights, budgets, search and net-worth numbers (they need a fixed clock), the backup to restore round trip, atomicity (a failure between two commits of one request) and concurrent writes.
 
 ## Environment
 

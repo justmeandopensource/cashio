@@ -13,3 +13,19 @@ name = "origin"
 type = "github"
 ignore_token_for_push = true
 insecure = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers --strict-config"
+xfail_strict = true
+filterwarnings = [
+    # Third-party deprecations raised at import by pinned runtime dependencies.
+    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning",
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+]
+markers = [
+    "shared_db: the module builds its data once and its tests only read; no per-test reset",
+    "expect_warnings(code=count): integrity warnings the test leaves behind on purpose",
+    "no_integrity_guard: skip the after-test integrity check (the test plants faults)",
+]

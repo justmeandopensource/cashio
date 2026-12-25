@@ -66,6 +66,11 @@
               echo "[cashio] Installing Python dependencies..."
               backend/.venv/bin/pip install -r backend/requirements.txt
             fi
+            # Test dependencies (pytest), for ./run-tests
+            if [ ! -d backend/.venv/lib/python3.13/site-packages/pytest ]; then
+              echo "[cashio] Installing Python test dependencies..."
+              backend/.venv/bin/pip install -r backend/requirements-dev.txt
+            fi
 
             # Install frontend dependencies if missing
             if [ ! -d frontend/node_modules ]; then
@@ -77,6 +82,7 @@
             echo "  Backend:  ./cashio-stack start-local-backend"
             echo "  Frontend: ./cashio-stack start-local-frontend"
             echo "  Both:     ./cashio-stack start-local"
+            echo "  Tests:    ./run-tests"
 
             # Drop into zsh if the host has it; otherwise stay in bash.
             if command -v zsh >/dev/null 2>&1; then
