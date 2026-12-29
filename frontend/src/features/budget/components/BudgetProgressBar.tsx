@@ -21,7 +21,8 @@ const BudgetProgressBar: React.FC<BudgetProgressBarProps> = ({
 }) => {
   const numSpent = Number(spent);
   const numLimit = Number(limit);
-  const pct = numLimit > 0 ? Math.min((numSpent / numLimit) * 100, 100) : 0;
+  // Refunds can make the spend negative.
+  const pct = numLimit > 0 ? Math.min(Math.max((numSpent / numLimit) * 100, 0), 100) : 0;
   const isOver = numSpent > numLimit;
   const trackBg = useColorModeValue("gray.100", "gray.700");
 

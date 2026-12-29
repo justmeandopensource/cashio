@@ -14,10 +14,8 @@ from app.repositories.insights import (
     tag_trend_crud,
 )
 from app.repositories.insights.store_location_crud import (
-    get_category_breakdown_by_location,
-    get_category_breakdown_by_store,
-    get_expense_by_location,
-    get_expense_by_store,
+    get_categories_of_place,
+    get_expense_by_place,
 )
 from app.repositories.insights.expense_calendar_crud import get_expense_calendar
 from app.schemas import insights_schema, user_schema
@@ -123,7 +121,7 @@ def get_category_trend(
 
     try:
         return category_trend_crud.get_category_trend(
-            db=db, ledger_id=ledger_id, category_id=category_id, period_type=period_type
+            db=db, category=category, ledger_id=ledger_id, period_type=period_type
         )
     except Exception as e:
         raise HTTPException(
@@ -183,8 +181,8 @@ def get_expense_by_store_route(
     db: Session = Depends(get_db),
 ):
     try:
-        return get_expense_by_store(
-            db=db, ledger_id=ledger_id, period_type=period_type
+        return get_expense_by_place(
+            db=db, ledger_id=ledger_id, place="store", period_type=period_type
         )
     except Exception as e:
         raise HTTPException(
@@ -209,8 +207,8 @@ def get_expense_by_location_route(
     db: Session = Depends(get_db),
 ):
     try:
-        return get_expense_by_location(
-            db=db, ledger_id=ledger_id, period_type=period_type
+        return get_expense_by_place(
+            db=db, ledger_id=ledger_id, place="location", period_type=period_type
         )
     except Exception as e:
         raise HTTPException(
@@ -236,8 +234,8 @@ def get_store_category_breakdown_route(
     db: Session = Depends(get_db),
 ):
     try:
-        return get_category_breakdown_by_store(
-            db=db, ledger_id=ledger_id, store_name=store_name, period_type=period_type
+        return get_categories_of_place(
+            db=db, ledger_id=ledger_id, place="store", name=store_name, period_type=period_type
         )
     except Exception as e:
         raise HTTPException(
@@ -263,8 +261,8 @@ def get_location_category_breakdown_route(
     db: Session = Depends(get_db),
 ):
     try:
-        return get_category_breakdown_by_location(
-            db=db, ledger_id=ledger_id, location_name=location_name, period_type=period_type
+        return get_categories_of_place(
+            db=db, ledger_id=ledger_id, place="location", name=location_name, period_type=period_type
         )
     except Exception as e:
         raise HTTPException(

@@ -3,11 +3,13 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, func, select, union_all
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased
 
-from app.models.model import Account, Category, Transaction, TransactionSplit
+from app.models.model import Account, Transaction
 from app.database.unit_of_work import flush_and_expire
+from app.repositories.entries import entries
+from app.repositories.insights.income_expense_trend_crud import get_income_expense_trend
 from app.repositories.locks import lock_counters
 from app.schemas.account_schema import AccountCreate, AccountUpdate
 
@@ -161,172 +163,35 @@ def get_account_summary(db: Session, account_id: int):
     }
 
 
-def get_account_insights(db: Session, account_id: int):
-    """Get monthly trend and top category breakdown for an account."""
-    now = datetime.now()
-    start_date = now - timedelta(days=365)
-    date_format = "month"
+def get_account_insights(db: Session, ledger_id: int, account_id: int):
+    """Income and expense per month of the last 12 months, and the five
+    categories with the largest expense of all time."""
+    trend = get_income_expense_trend(db, ledger_id, "last_12_months", account_id=account_id)
+    summary = trend["summary"]
 
-    # --- Monthly income/expense trend (last 12 months) ---
-
-    # Regular (non-split, non-transfer) transactions
-    regular_query = (
-        select(
-            func.date_trunc(date_format, Transaction.date).label("period"),
-            func.sum(Transaction.credit).label("income"),
-            (func.sum(Transaction.debit) - func.sum(Transaction.credit)).label("expense"),
-        )
-        .where(
-            and_(
-                Transaction.account_id == account_id,
-                Transaction.is_split == False,
-                Transaction.is_transfer == False,
-                Transaction.date >= start_date,
-            )
-        )
-    )
-
-    # Split transactions (include fee splits on transfers)
-    split_query = (
-        select(
-            func.date_trunc(date_format, Transaction.date).label("period"),
-            func.sum(TransactionSplit.credit).label("income"),
-            (func.sum(TransactionSplit.debit) - func.sum(TransactionSplit.credit)).label("expense"),
-        )
-        .select_from(TransactionSplit)
-        .join(Transaction, TransactionSplit.transaction_id == Transaction.transaction_id)
-        .where(
-            and_(
-                Transaction.account_id == account_id,
-                Transaction.is_split == True,
-                Transaction.date >= start_date,
-            )
-        )
-    )
-
-    # Separate by category type for income and expense
-    income_regular = regular_query.join(
-        Category, Transaction.category_id == Category.category_id
-    ).where(Category.type == "income").group_by(func.date_trunc(date_format, Transaction.date))
-
-    expense_regular = regular_query.join(
-        Category, Transaction.category_id == Category.category_id
-    ).where(Category.type == "expense").group_by(func.date_trunc(date_format, Transaction.date))
-
-    income_split = split_query.join(
-        Category, TransactionSplit.category_id == Category.category_id
-    ).where(Category.type == "income").group_by(func.date_trunc(date_format, Transaction.date))
-
-    expense_split = split_query.join(
-        Category, TransactionSplit.category_id == Category.category_id
-    ).where(Category.type == "expense").group_by(func.date_trunc(date_format, Transaction.date))
-
-    # Union and aggregate
-    all_income = union_all(income_regular, income_split).alias("all_income")
-    all_expense = union_all(expense_regular, expense_split).alias("all_expense")
-
-    income_results = db.query(
-        all_income.c.period, func.sum(all_income.c.income).label("income_amount")
-    ).group_by(all_income.c.period).all()
-
-    expense_results = db.query(
-        all_expense.c.period, func.sum(all_expense.c.expense).label("expense_amount")
-    ).group_by(all_expense.c.period).all()
-
-    periods = {}
-    for period, income_amount in income_results:
-        if period not in periods:
-            periods[period] = {"income": Decimal(0), "expense": Decimal(0)}
-        periods[period]["income"] += Decimal(income_amount or 0)
-
-    for period, expense_amount in expense_results:
-        if period not in periods:
-            periods[period] = {"income": Decimal(0), "expense": Decimal(0)}
-        periods[period]["expense"] += Decimal(expense_amount or 0)
-
-    sorted_periods = sorted(periods.items())
-    trend_data = [
-        {
-            "period": period.strftime("%Y-%m"),
-            "income": float(data["income"]),
-            "expense": float(data["expense"]),
-        }
-        for period, data in sorted_periods
-    ]
-
-    # Summary statistics
-    income_values = [item["income"] for item in trend_data]
-    expense_values = [item["expense"] for item in trend_data]
-    total_income = sum(income_values)
-    total_expense = sum(expense_values)
-
-    months_with_income = sum(1 for i in income_values if i > 0)
-    months_with_expense = sum(1 for e in expense_values if e > 0)
-    avg_income = round(total_income / months_with_income) if months_with_income else 0
-    avg_expense = round(total_expense / months_with_expense) if months_with_expense else 0
-
-    # --- Top expense categories (all-time) ---
-    # Regular transactions
-    regular_cat_query = (
-        db.query(
-            Category.name,
-            func.sum(Transaction.debit - Transaction.credit).label("amount"),
-        )
-        .join(Category, Transaction.category_id == Category.category_id)
-        .filter(
-            Transaction.account_id == account_id,
-            Transaction.is_split == False,
-            Transaction.is_transfer == False,
-            Category.type == "expense",
-        )
-        .group_by(Category.name)
-    )
-
-    # Split transactions
-    split_cat_query = (
-        db.query(
-            Category.name,
-            func.sum(TransactionSplit.debit - TransactionSplit.credit).label("amount"),
-        )
-        .select_from(TransactionSplit)
-        .join(Transaction, TransactionSplit.transaction_id == Transaction.transaction_id)
-        .join(Category, TransactionSplit.category_id == Category.category_id)
-        .filter(
-            Transaction.account_id == account_id,
-            Transaction.is_split == True,
-            Category.type == "expense",
-        )
-        .group_by(Category.name)
-    )
-
-    # Combine category results
-    cat_totals: dict[str, float] = {}
-    for name, amount in regular_cat_query.all():
-        cat_totals[name] = cat_totals.get(name, 0) + float(amount or 0)
-    for name, amount in split_cat_query.all():
-        cat_totals[name] = cat_totals.get(name, 0) + float(amount or 0)
-
-    # Sort by amount descending, take top 5
-    sorted_cats = sorted(cat_totals.items(), key=lambda x: x[1], reverse=True)[:5]
-    total_cat_expense = sum(v for _, v in sorted_cats)
-
-    top_categories = [
-        {
-            "name": name,
-            "amount": amount,
-            "percentage": round((amount / total_cat_expense) * 100, 1) if total_cat_expense > 0 else 0,
-        }
-        for name, amount in sorted_cats
-    ]
+    e = entries(ledger_id)
+    amount = func.sum(e.c.expense)
+    top = db.execute(
+        select(e.c.category, amount.label("amount"))
+        .where(e.c.account_id == account_id, e.c.category_type == "expense")
+        .group_by(e.c.category)
+        .having(amount > 0)
+        .order_by(amount.desc(), e.c.category)
+        .limit(5)
+    ).all()
+    total = sum(row.amount for row in top)
 
     return {
-        "trend_data": trend_data,
-        "top_categories": top_categories,
+        "trend_data": trend["trend_data"],
+        "top_categories": [
+            {"name": row.category, "amount": row.amount, "percentage": round(row.amount / total * 100, 1)}
+            for row in top
+        ],
         "summary": {
-            "total_income": round(total_income),
-            "total_expense": round(total_expense),
-            "avg_income": avg_income,
-            "avg_expense": avg_expense,
+            "total_income": summary["income"]["total"],
+            "total_expense": summary["expense"]["total"],
+            "avg_income": summary["income"]["average"],
+            "avg_expense": summary["expense"]["average"],
         },
     }
 

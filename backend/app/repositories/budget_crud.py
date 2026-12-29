@@ -1,20 +1,20 @@
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import List
 
 from fastapi import HTTPException, status
-from sqlalchemy import text
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database.unit_of_work import flush_and_expire
 from app.models.model import Budget, Category
+from app.repositories.entries import entries
 from app.schemas.budget_schema import BudgetCreate, BudgetUpdate
 
 
 def _period_bounds(period: str) -> tuple[datetime, datetime]:
-    """Return [start, end) UTC bounds for the current period."""
-    now = datetime.now(timezone.utc)
+    """[start, end) of the current period, in local time like the transactions."""
+    now = datetime.now()
     if period == "monthly":
         start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         if start.month == 12:
@@ -28,46 +28,22 @@ def _period_bounds(period: str) -> tuple[datetime, datetime]:
 
 
 def _period_label(period: str) -> str:
-    now = datetime.now(timezone.utc)
+    now = datetime.now()
     if period == "monthly":
         return now.strftime("%B %Y")
     return str(now.year)
 
 
-def _compute_actual_spend(db: Session, ledger_id: int, category_id: int, period: str) -> Decimal:
+def _actual_spend(db: Session, ledger_id: int, category_ids: list[int], period: str) -> dict[int, Decimal]:
+    """Net expense of each category in the current period."""
     start, end = _period_bounds(period)
-    sql = text("""
-        SELECT COALESCE(SUM(spend), 0) FROM (
-            SELECT t.debit AS spend
-            FROM transactions t
-            JOIN accounts a ON a.account_id = t.account_id
-            WHERE a.ledger_id = :ledger_id
-              AND t.category_id = :category_id
-              AND t.is_split = FALSE
-              AND t.is_transfer = FALSE
-              AND t.debit > 0
-              AND t.date >= :start
-              AND t.date < :end
-            UNION ALL
-            SELECT s.debit AS spend
-            FROM transaction_splits s
-            JOIN transactions t ON t.transaction_id = s.transaction_id
-            JOIN accounts a ON a.account_id = t.account_id
-            WHERE a.ledger_id = :ledger_id
-              AND s.category_id = :category_id
-              AND t.is_transfer = FALSE
-              AND s.debit > 0
-              AND t.date >= :start
-              AND t.date < :end
-        ) combined
-    """)
-    result = db.execute(sql, {
-        "ledger_id": ledger_id,
-        "category_id": category_id,
-        "start": start,
-        "end": end,
-    }).scalar()
-    return Decimal(str(result)) if result is not None else Decimal("0")
+    e = entries(ledger_id)
+    rows = db.execute(
+        select(e.c.category_id, func.sum(e.c.expense))
+        .where(e.c.category_id.in_(category_ids), e.c.date >= start, e.c.date < end)
+        .group_by(e.c.category_id)
+    ).all()
+    return {category_id: Decimal("0") for category_id in category_ids} | {cid: spent for cid, spent in rows}
 
 
 def get_budgets_for_ledger(db: Session, ledger_id: int, user_id: int, period: str) -> dict:
@@ -78,12 +54,13 @@ def get_budgets_for_ledger(db: Session, ledger_id: int, user_id: int, period: st
         .all()
     )
 
+    spent = _actual_spend(db, ledger_id, [b.category_id for b in budgets], period)
     budget_list = []
     total_budgeted = Decimal("0")
     total_spent = Decimal("0")
 
     for b in budgets:
-        actual_spend = _compute_actual_spend(db, ledger_id, b.category_id, period)
+        actual_spend = spent[b.category_id]
         total_budgeted += b.amount
         total_spent += actual_spend
         budget_list.append({
@@ -143,7 +120,7 @@ def create_budget(db: Session, ledger_id: int, user_id: int, data: BudgetCreate)
             detail="A budget already exists for this category and period",
         )
 
-    actual_spend = _compute_actual_spend(db, ledger_id, budget.category_id, data.period)
+    actual_spend = _actual_spend(db, ledger_id, [budget.category_id], data.period)[budget.category_id]
     return {
         "budget_id": budget.budget_id,
         "user_id": budget.user_id,
@@ -171,7 +148,7 @@ def update_budget(db: Session, ledger_id: int, user_id: int, budget_id: int, dat
     budget.updated_at = datetime.now(timezone.utc)
     flush_and_expire(db)
 
-    actual_spend = _compute_actual_spend(db, ledger_id, budget.category_id, budget.period)
+    actual_spend = _actual_spend(db, ledger_id, [budget.category_id], budget.period)[budget.category_id]
     return {
         "budget_id": budget.budget_id,
         "user_id": budget.user_id,

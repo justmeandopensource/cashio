@@ -50,3 +50,10 @@ def entries(ledger_id: int):
         .where(Account.ledger_id == ledger_id)
         .subquery("entries")
     )
+
+
+def with_descendants(category_id: int):
+    """Ids of a category and of everything below it."""
+    tree = select(Category.category_id).where(Category.category_id == category_id).cte("tree", recursive=True)
+    tree = tree.union(select(Category.category_id).where(Category.parent_category_id == tree.c.category_id))
+    return select(tree.c.category_id)

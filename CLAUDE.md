@@ -135,7 +135,9 @@ The feature domains are: `user`, `ledger`, `account`, `transaction`, `category`,
 
 **Income and expense** (`repositories/entries.py`): the one definition for anything that adds up money. An entry is a transaction, or each split row of a split one. The category's type decides the side and refunds are netted: expense is debit minus credit over expense categories, income is credit minus debit over income categories. Entries without a category count as neither, which is what leaves out transfers, fund trades and asset trades while keeping their fees and charges. `date` is the user's local wall-clock time, so group by it as stored, without a timezone conversion.
 - `GET /ledger/{id}/report` (`report_crud.py`; login or API token) filters and groups entries by up to two of year, month, category, parent category, store, location, tag, account and owner. Store and location match exactly unless `match=contains`, never case-sensitive. `totals` count each entry once, also when grouping by tag puts it in two rows. `uncategorised_entries` says how many ordinary rows were left out for lack of a category. An unknown parameter is a 422, so a misspelt filter cannot return a total of everything.
-- Budgets and the `insights/` modules still carry their own queries. The month overview and the income/expense trend give the same numbers (`test_report.py`); budgets, tags, stores and the calendar differ in places. New code uses `entries()`.
+- Budgets, the account insights and every income or expense chart are built on it too, so they agree with the report (`test_one_spend.py`). New code uses `entries()`, never its own sum over `transactions` and `transaction_splits`.
+- Net amounts can be zero or negative. Lists that feed a chart (stores, locations, categories) leave those rows out but keep them in the total; the calendar lists negative days, and a budget's `actual_spend` can be negative. Store and location insights list the ten largest, with the total and percentages of all of them. A transaction with two selected tags is in both tag rows, but once in the total.
+- Named periods come from `insights/periods.py` and start at midnight.
 
 **Split transactions** (`repositories/transaction_crud.py`): account balances come from the parent's `credit`/`debit`, but insights and reports read the split rows when `is_split` is true. So a split's credits and debits must each add up to the parent's.
 - Income/expense create (`create_income_or_expense`) calls `_check_create_final_state` before writing anything: the same rule as update below (exactly one side > 0, a split row needs splits that add up on both sides, splits on a non-split row get 400; `splits: []` or null with `is_split: false` is fine), all compared after `_money`. The shared pieces are `_refuse_bad_amounts` and `_refuse_bad_split_sums`.
@@ -281,7 +283,7 @@ The backend has a pytest suite in `backend/tests/`, run with `./run-tests` (see 
 - `test_audit.py` runs every entry of `WRITES` and `_simple_writes` and applies the log to the rows as they were before: the result must be the rows as they are after.
 - Atomicity and concurrency: `tests/support/faults.py` plants a trigger that makes one write fail (`failing`) or wait (`gate`, which makes two requests overlap for certain), and counts commits (`commits`). A new money write needs a case in `test_atomicity.py`, an entry in `WRITES` in `test_one_commit.py`, and a double-submit test in `test_concurrency.py`. Any other new write needs an entry in `_simple_writes`.
 
-**Not covered yet:** insights, budgets, search and net-worth numbers (they need a fixed clock), the whole backup to restore round trip through the API (pg_dump, worker thread and database swap; only its validate and migrate steps are tested).
+**Not covered yet:** fund flow, search and net-worth numbers, the whole backup to restore round trip through the API (pg_dump, worker thread and database swap; only its validate and migrate steps are tested).
 
 ## Environment
 

@@ -77,7 +77,7 @@ Cashio is a full-stack personal finance management application supporting multi-
 - Monthly and yearly budgets shown side by side on a single page
 - **Progress bars** with colour coding: green (< 75%), orange (75–90%), red (≥ 90%)
 - Period summary card showing total budgeted, total spent, and remaining
-- Tracks actual spend from both regular and **split transactions**
+- Tracks actual spend from regular and **split transactions**, net of refunds and including transfer fees and fund charges
 - Create, edit (amount only), and delete budgets
 - Duplicate budget prevention (one budget per category + period)
 
@@ -92,16 +92,18 @@ Cashio is a full-stack personal finance management application supporting multi-
 | Income vs Expense Trend | Monthly/yearly income vs spending |
 | Current Month Overview | Income, expenses, net balance |
 | Category Trend | Spending over time per category |
-| Tag Trend | Spending over time per tag |
-| Expense by Store | Breakdown by merchant |
-| Expense by Location | Breakdown by place |
+| Tag Trend | Spending per tag, and by category within the chosen tags |
+| Expense by Store | The ten largest merchants, with their share of all store spending |
+| Expense by Location | The ten largest places, with their share of all spending that has a location |
 | Expense Calendar Heatmap | Daily spending density |
 | MF Value by AMC | Fund distribution across AMCs |
 | MF Asset Class Allocation | Equity/debt/hybrid split |
 | MF Yearly Investments | Annual investment amounts |
 | MF Corpus Growth | Cumulative investment value over time |
 
-**Report** (`GET /ledger/{id}/report`; API only, no UI page; the `cashio_report` tool of the AI assistants uses it): income and expense for any period, filtered by category, account, owner, store, location, tags or notes, and grouped by up to two of year, month, category, parent category, store, location, tag, account and owner. Split transactions count by split and refunds are netted. For example, spend at one store per month is a single call
+All spending figures, in the charts, budgets and report alike, follow one rule: split transactions count by split, refunds lower the spend, and transfers and trades count only through their fees and charges.
+
+**Report** (`GET /ledger/{id}/report`; API only, no UI page; the `cashio_report` tool of the AI assistants uses it): income and expense for any period, filtered by category, account, owner, store, location, tags or notes, and grouped by up to two of year, month, category, parent category, store, location, tag, account and owner. For example, spend at one store per month is a single call
 
 ---
 

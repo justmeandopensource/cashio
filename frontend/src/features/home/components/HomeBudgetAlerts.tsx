@@ -179,7 +179,7 @@ const HomeBudgetAlerts: React.FC<HomeBudgetAlertsProps> = ({
             <VStack gap={0} align="stretch">{display.map((b) => {
                 const pct =
                   b.amount > 0
-                    ? Math.min((b.actual_spend / b.amount) * 100, 100)
+                    ? Math.min(Math.max((b.actual_spend / b.amount) * 100, 0), 100)
                     : 0;
                 const statusColor = getStatusColor(b);
                 const remaining = b.amount - b.actual_spend;

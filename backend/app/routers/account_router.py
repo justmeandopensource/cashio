@@ -134,7 +134,7 @@ def get_account_insights(
     if account is None or account.ledger_id != ledger_id:  # type: ignore
         raise HTTPException(status_code=404, detail="Account not found")
 
-    return account_crud.get_account_insights(db=db, account_id=account_id)
+    return account_crud.get_account_insights(db=db, ledger_id=ledger_id, account_id=account_id)
 
 
 @account_router.get(

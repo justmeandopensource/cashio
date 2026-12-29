@@ -1,313 +1,51 @@
-from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models.model import Account, Category, Transaction, TransactionSplit
+from app.repositories.entries import entries
+from app.repositories.insights.periods import period_start
+
+Place = Literal["store", "location"]
+TOP = 10
 
 
-def _build_split_query(db: Session, ledger_id: int):
-    """Base split query without Category join.
+def _expense_by(db: Session, ledger_id: int, period_type: str, keys, *conditions) -> tuple[list[dict], Decimal]:
+    """Net expense per group, largest first, and the total of all groups.
 
-    Matches the pattern used in current_month_overview: query only TransactionSplit,
-    access category via ORM relationship in the processing loop.
-    is_transfer/is_asset/is_mf filters are intentionally omitted so that
-    expense splits on those transactions are included in breakdowns.
+    Groups that net to nothing or less are left out of the list, which feeds
+    a pie chart, but they still count in the total.
     """
-    return (
-        db.query(TransactionSplit)
-        .join(Transaction, TransactionSplit.transaction_id == Transaction.transaction_id)
-        .join(Account, Transaction.account_id == Account.account_id)
-        .filter(
-            Account.ledger_id == ledger_id,
-            Transaction.is_split == True,
-        )
+    e = entries(ledger_id)
+    columns = [e.c[key] for key in keys]
+    query = (
+        select(*columns, func.sum(e.c.expense).label("amount"))
+        .where(e.c.category_type == "expense", *(condition(e) for condition in conditions))
+        .group_by(*columns)
+        .order_by(func.sum(e.c.expense).desc(), *columns)
     )
+    start = period_start(period_type)
+    if start:
+        query = query.where(e.c.date >= start)
+    rows = [dict(row) for row in db.execute(query).mappings()]
+    total = sum((row["amount"] for row in rows), Decimal(0))
+    listed = [row for row in rows if row["amount"] > 0]
+    for row in listed:
+        row["percentage"] = row["amount"] / total * 100 if total > 0 else 0
+    return listed, total
 
 
-def _get_start_date(period_type: str):
-    now = datetime.now()
-    if period_type == "this_month":
-        return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    elif period_type == "last_12_months":
-        return (now - timedelta(days=365)).replace(hour=0, minute=0, second=0, microsecond=0)
-    return None
+def get_expense_by_place(db: Session, ledger_id: int, place: Place, period_type: str) -> dict:
+    """The ten stores (or locations) with the largest expense. The total and
+    the percentages are of all of them, not of the ten."""
+    rows, total = _expense_by(db, ledger_id, period_type, [place], lambda e: e.c[place].is_not(None))
+    return {f"{place}_data": rows[:TOP], "total_expense": total, "period_type": period_type}
 
 
-def get_expense_by_store(
-    db: Session,
-    ledger_id: int,
-    period_type: Literal["all_time", "last_12_months", "this_month"],
-):
-    start_date = _get_start_date(period_type)
-
-    # Query for regular expense transactions with store data
-    base_regular_query = db.query(Transaction).join(
-        Account, Transaction.account_id == Account.account_id
-    ).join(
-        Category, Transaction.category_id == Category.category_id
-    ).filter(
-        Account.ledger_id == ledger_id,
-        Transaction.is_split == False,
-        Transaction.is_transfer == False,
-        Transaction.is_asset_transaction == False,
-        Transaction.is_mf_transaction == False,
-        Category.type == "expense",
-        Transaction.store.isnot(None),
-        Transaction.store != "",
+def get_categories_of_place(db: Session, ledger_id: int, place: Place, name: str, period_type: str) -> dict:
+    """The expense at one store (or location), by category."""
+    rows, total = _expense_by(
+        db, ledger_id, period_type, ["category_id", "category"], lambda e: e.c[place] == name.strip()
     )
-
-    base_split_query = _build_split_query(db, ledger_id).filter(
-        Transaction.store.isnot(None),
-        Transaction.store != "",
-    )
-
-    if start_date:
-        base_regular_query = base_regular_query.filter(Transaction.date >= start_date)
-        base_split_query = base_split_query.filter(Transaction.date >= start_date)
-
-    # Aggregate results by store
-    store_totals = {}
-
-    for transaction in base_regular_query.all():
-        store = transaction.store
-        amount = float(transaction.debit - transaction.credit)
-        if amount > 0:
-            store_totals[store] = store_totals.get(store, 0) + amount
-
-    for split in base_split_query.all():
-        if split.category and split.category.type == "expense":
-            store = split.transaction.store
-            amount = float(split.debit - split.credit)
-            if amount > 0:
-                store_totals[store] = store_totals.get(store, 0) + amount
-
-    # Convert to list and sort by amount descending, take top 10
-    store_data = [
-        {"store": store, "amount": amount, "percentage": 0.0}
-        for store, amount in store_totals.items()
-        if amount > 0
-    ]
-    store_data.sort(key=lambda x: x["amount"], reverse=True)
-    top_stores = store_data[:10]
-
-    # Calculate total and percentages
-    total_amount = sum(store["amount"] for store in top_stores)
-    for store in top_stores:
-        store["percentage"] = (store["amount"] / total_amount * 100) if total_amount > 0 else 0
-
-    return {
-        "store_data": top_stores,
-        "total_expense": total_amount,
-        "period_type": period_type,
-    }
-
-
-def get_expense_by_location(
-    db: Session,
-    ledger_id: int,
-    period_type: Literal["all_time", "last_12_months", "this_month"],
-):
-    start_date = _get_start_date(period_type)
-
-    # Query for regular expense transactions with location data
-    base_regular_query = db.query(Transaction).join(
-        Account, Transaction.account_id == Account.account_id
-    ).join(
-        Category, Transaction.category_id == Category.category_id
-    ).filter(
-        Account.ledger_id == ledger_id,
-        Transaction.is_split == False,
-        Transaction.is_transfer == False,
-        Transaction.is_asset_transaction == False,
-        Transaction.is_mf_transaction == False,
-        Category.type == "expense",
-        Transaction.location.isnot(None),
-        Transaction.location != "",
-    )
-
-    base_split_query = _build_split_query(db, ledger_id).filter(
-        Transaction.location.isnot(None),
-        Transaction.location != "",
-    )
-
-    if start_date:
-        base_regular_query = base_regular_query.filter(Transaction.date >= start_date)
-        base_split_query = base_split_query.filter(Transaction.date >= start_date)
-
-    # Aggregate results by location
-    location_totals = {}
-
-    for transaction in base_regular_query.all():
-        location = transaction.location
-        amount = float(transaction.debit - transaction.credit)
-        if amount > 0:
-            location_totals[location] = location_totals.get(location, 0) + amount
-
-    for split in base_split_query.all():
-        if split.category and split.category.type == "expense":
-            location = split.transaction.location
-            amount = float(split.debit - split.credit)
-            if amount > 0:
-                location_totals[location] = location_totals.get(location, 0) + amount
-
-    # Convert to list and sort by amount descending, take top 10
-    location_data = [
-        {"location": location, "amount": amount, "percentage": 0.0}
-        for location, amount in location_totals.items()
-        if amount > 0
-    ]
-    location_data.sort(key=lambda x: x["amount"], reverse=True)
-    top_locations = location_data[:10]
-
-    # Calculate total and percentages
-    total_amount = sum(location["amount"] for location in top_locations)
-    for location in top_locations:
-        location["percentage"] = (location["amount"] / total_amount * 100) if total_amount > 0 else 0
-
-    return {
-        "location_data": top_locations,
-        "total_expense": total_amount,
-        "period_type": period_type,
-    }
-
-
-def get_category_breakdown_by_store(
-    db: Session,
-    ledger_id: int,
-    store_name: str,
-    period_type: Literal["all_time", "last_12_months", "this_month"],
-):
-    start_date = _get_start_date(period_type)
-
-    # Regular transactions for this store
-    base_regular_query = db.query(Transaction, Category).join(
-        Account, Transaction.account_id == Account.account_id
-    ).join(
-        Category, Transaction.category_id == Category.category_id
-    ).filter(
-        Account.ledger_id == ledger_id,
-        Transaction.is_split == False,
-        Transaction.is_transfer == False,
-        Transaction.is_asset_transaction == False,
-        Transaction.is_mf_transaction == False,
-        Category.type == "expense",
-        Transaction.store == store_name,
-    )
-
-    base_split_query = _build_split_query(db, ledger_id).filter(
-        Transaction.store == store_name,
-    )
-
-    if start_date:
-        base_regular_query = base_regular_query.filter(Transaction.date >= start_date)
-        base_split_query = base_split_query.filter(Transaction.date >= start_date)
-
-    category_totals: dict[int, dict] = {}
-
-    for transaction, category in base_regular_query.all():
-        amount = float(transaction.debit - transaction.credit)
-        if amount > 0:
-            cid = category.category_id
-            if cid not in category_totals:
-                category_totals[cid] = {"category_id": cid, "category": category.name, "amount": 0.0}
-            category_totals[cid]["amount"] += amount
-
-    for split in base_split_query.all():
-        if split.category and split.category.type == "expense":
-            amount = float(split.debit - split.credit)
-            if amount > 0:
-                cid = split.category.category_id
-                cat_name = split.category.name
-                if cid not in category_totals:
-                    category_totals[cid] = {"category_id": cid, "category": cat_name, "amount": 0.0}
-                category_totals[cid]["amount"] += amount
-
-    category_data = [
-        {**entry, "percentage": 0.0}
-        for entry in category_totals.values()
-        if entry["amount"] > 0
-    ]
-    category_data.sort(key=lambda x: x["amount"], reverse=True)
-
-    total_amount = sum(c["amount"] for c in category_data)
-    for c in category_data:
-        c["percentage"] = (c["amount"] / total_amount * 100) if total_amount > 0 else 0
-
-    return {
-        "store": store_name,
-        "category_data": category_data,
-        "total_expense": total_amount,
-        "period_type": period_type,
-    }
-
-
-def get_category_breakdown_by_location(
-    db: Session,
-    ledger_id: int,
-    location_name: str,
-    period_type: Literal["all_time", "last_12_months", "this_month"],
-):
-    start_date = _get_start_date(period_type)
-
-    # Regular transactions for this location
-    base_regular_query = db.query(Transaction, Category).join(
-        Account, Transaction.account_id == Account.account_id
-    ).join(
-        Category, Transaction.category_id == Category.category_id
-    ).filter(
-        Account.ledger_id == ledger_id,
-        Transaction.is_split == False,
-        Transaction.is_transfer == False,
-        Transaction.is_asset_transaction == False,
-        Transaction.is_mf_transaction == False,
-        Category.type == "expense",
-        Transaction.location == location_name,
-    )
-
-    base_split_query = _build_split_query(db, ledger_id).filter(
-        Transaction.location == location_name,
-    )
-
-    if start_date:
-        base_regular_query = base_regular_query.filter(Transaction.date >= start_date)
-        base_split_query = base_split_query.filter(Transaction.date >= start_date)
-
-    category_totals: dict[int, dict] = {}
-
-    for transaction, category in base_regular_query.all():
-        amount = float(transaction.debit - transaction.credit)
-        if amount > 0:
-            cid = category.category_id
-            if cid not in category_totals:
-                category_totals[cid] = {"category_id": cid, "category": category.name, "amount": 0.0}
-            category_totals[cid]["amount"] += amount
-
-    for split in base_split_query.all():
-        if split.category and split.category.type == "expense":
-            amount = float(split.debit - split.credit)
-            if amount > 0:
-                cid = split.category.category_id
-                cat_name = split.category.name
-                if cid not in category_totals:
-                    category_totals[cid] = {"category_id": cid, "category": cat_name, "amount": 0.0}
-                category_totals[cid]["amount"] += amount
-
-    category_data = [
-        {**entry, "percentage": 0.0}
-        for entry in category_totals.values()
-        if entry["amount"] > 0
-    ]
-    category_data.sort(key=lambda x: x["amount"], reverse=True)
-
-    total_amount = sum(c["amount"] for c in category_data)
-    for c in category_data:
-        c["percentage"] = (c["amount"] / total_amount * 100) if total_amount > 0 else 0
-
-    return {
-        "location": location_name,
-        "category_data": category_data,
-        "total_expense": total_amount,
-        "period_type": period_type,
-    }
+    return {place: name, "category_data": rows, "total_expense": total, "period_type": period_type}

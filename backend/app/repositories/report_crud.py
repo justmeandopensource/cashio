@@ -3,7 +3,7 @@ from sqlalchemy import Date, Integer, cast, extract, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.models.model import Account, Category, Ledger, Tag, TransactionTag
-from app.repositories.entries import entries
+from app.repositories.entries import entries, with_descendants
 from app.schemas.report_schema import ReportFilters
 
 
@@ -14,12 +14,6 @@ def _tagged(names):
         .join(Tag, Tag.tag_id == TransactionTag.tag_id)
         .where(func.lower(Tag.name).in_(names))
     )
-
-
-def _with_descendants(category_id: int):
-    tree = select(Category.category_id).where(Category.category_id == category_id).cte("tree", recursive=True)
-    tree = tree.union(select(Category.category_id).where(Category.parent_category_id == tree.c.category_id))
-    return select(tree.c.category_id)
 
 
 def _conditions(db: Session, ledger: Ledger, e, f: ReportFilters) -> list:
@@ -39,7 +33,7 @@ def _conditions(db: Session, ledger: Ledger, e, f: ReportFilters) -> list:
     if f.category_id is not None:
         refuse_unknown(db.scalar(select(Category.category_id).where(
             Category.category_id == f.category_id, Category.user_id == ledger.user_id)), "Category")
-        conditions.append(e.c.category_id.in_(_with_descendants(f.category_id)))
+        conditions.append(e.c.category_id.in_(with_descendants(f.category_id)))
     if f.account_id is not None:
         refuse_unknown(db.scalar(select(Account.account_id).where(
             Account.account_id == f.account_id, Account.ledger_id == ledger.ledger_id)), "Account")
