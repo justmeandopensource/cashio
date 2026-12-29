@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, contains_eager, joinedload
 
 from app.models.model import (Account, AssetTransaction, Category, Ledger,
@@ -294,6 +295,32 @@ def _money(value) -> Decimal:
     return Decimal(str(value)).quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
+def _get_or_create_tag(db: Session, user_id: int, name: str) -> int:
+    """The id of the user's tag with this name, created if missing.
+
+    Two requests may add the same new tag at once: the second waits for the
+    first to commit and then uses its row.
+    """
+    created = db.execute(
+        insert(Tag)
+        .values(user_id=user_id, name=name)
+        .on_conflict_do_nothing(index_elements=[Tag.user_id, Tag.name])
+        .returning(Tag.tag_id)
+    ).scalar()
+    if created is not None:
+        return created
+    return db.execute(select(Tag.tag_id).where(Tag.user_id == user_id, Tag.name == name)).scalar_one()
+
+
+def _set_tags(db: Session, user_id: int, transaction_ids: list[int], tags) -> None:
+    """Replace the tags of these transactions with ``tags`` (a repeated name counts once)."""
+    db.query(TransactionTag).filter(TransactionTag.transaction_id.in_(transaction_ids)).delete()
+    # Sorted, so two requests that add the same new tags do not deadlock
+    for name in sorted({tag.name for tag in tags}):
+        tag_id = _get_or_create_tag(db, user_id, name)
+        db.add_all(TransactionTag(transaction_id=tid, tag_id=tag_id) for tid in transaction_ids)
+
+
 def book_on_account(
     account: Account, credit: Decimal, debit: Decimal, reverse: bool = False
 ) -> None:
@@ -505,20 +532,7 @@ def create_transaction(db: Session, transaction: TransactionCreate):
 
     # Create/link tags
     if transaction.tags:
-        for tag in transaction.tags:
-            db_tag = (
-                db.query(Tag)
-                .filter(Tag.name == tag.name, Tag.user_id == account.ledger.user_id)
-                .first()
-            )
-            if not db_tag:
-                db_tag = Tag(name=tag.name, user_id=account.ledger.user_id)
-                db.add(db_tag)
-                db.flush()
-            db_transaction_tag = TransactionTag(
-                transaction_id=db_transaction.transaction_id, tag_id=db_tag.tag_id
-            )
-            db.add(db_transaction_tag)
+        _set_tags(db, account.ledger.user_id, [db_transaction.transaction_id], transaction.tags)
 
     flush_and_expire(db)
 
@@ -1013,25 +1027,12 @@ def update_transfer_transaction(
 
     # Handle tags on both transactions
     if transfer_update.tags is not None:
-        for tx in [source_tx, destination_tx]:
-            db.query(TransactionTag).filter(
-                TransactionTag.transaction_id == tx.transaction_id
-            ).delete()
-            for tag_data in transfer_update.tags:
-                tag = (
-                    db.query(Tag)
-                    .filter(Tag.name == tag_data.name, Tag.user_id == user_id)
-                    .first()
-                )
-                if not tag:
-                    tag = Tag(name=tag_data.name, user_id=user_id)
-                    db.add(tag)
-                    db.flush()
-                db.add(
-                    TransactionTag(
-                        transaction_id=tx.transaction_id, tag_id=tag.tag_id
-                    )
-                )
+        _set_tags(
+            db,
+            user_id,
+            [source_tx.transaction_id, destination_tx.transaction_id],
+            transfer_update.tags,
+        )
 
     # Apply new balances
     update_account_balance(db, source_tx)
@@ -1844,25 +1845,7 @@ def update_transaction(
 
     # Handle tags
     if "tags" in update_data and transaction_update.tags is not None:
-        # Clear existing tags
-        db.query(TransactionTag).filter(
-            TransactionTag.transaction_id == transaction_id
-        ).delete()
-
-        # Add new tags
-        for tag_data in transaction_update.tags:
-            tag = (
-                db.query(Tag)
-                .filter(Tag.name == tag_data.name, Tag.user_id == user_id)
-                .first()
-            )
-            if not tag:
-                tag = Tag(name=tag_data.name, user_id=user_id)
-                db.add(tag)
-                db.flush()
-            db.add(
-                TransactionTag(transaction_id=transaction_id, tag_id=tag.tag_id)
-            )
+        _set_tags(db, user_id, [transaction_id], transaction_update.tags)
 
     # Apply the impact of the updated transaction on the account balance
     update_account_balance(db, db_transaction)

@@ -1,11 +1,11 @@
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from fastapi import HTTPException, status
 
-from app.models.model import Amc, MutualFund
+from app.models.model import Amc, MfTransaction, MutualFund
 from app.database.unit_of_work import flush_and_expire
 from app.repositories.locks import lock_counters, require_locked
 from app.schemas import mutual_funds_schema
@@ -145,52 +145,52 @@ def apply_fund_change(fund: MutualFund, units_change: Decimal, cost_change: Deci
     fund.updated_at = datetime.now(timezone.utc)  # type: ignore[reportAttributeAccessIssue]
 
 
-
+def nav_from_item(item: mutual_funds_schema.BulkNavUpdateItem) -> tuple[Decimal, datetime]:
+    """The NAV and date of a bulk item as they are stored; ValueError when unusable."""
+    nav = Decimal(str(item.latest_nav)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    if nav <= 0:
+        raise ValueError("the NAV must be greater than 0 after rounding to 4 decimals")
+    try:
+        date = datetime.strptime(item.nav_date, "%d-%m-%Y")
+    except ValueError:
+        raise ValueError(f"nav_date must be DD-MM-YYYY, not '{item.nav_date}'") from None
+    return nav, date.replace(tzinfo=timezone.utc)
 
 
 def bulk_update_mutual_fund_navs(
     db: Session, nav_updates: list[mutual_funds_schema.BulkNavUpdateItem]
 ) -> list[int]:
-    """Bulk update NAV for multiple mutual funds.
+    """Set the NAV of several funds, all or none: 400 names the first unusable item.
 
-    Args:
-        nav_updates: List of BulkNavUpdateItem objects
-
-    Returns:
-        List of mutual_fund_ids that were successfully updated
-
-    Does not commit: a caller outside a request (the nightly job) must.
+    Returns the ids updated. A fund that no longer exists is left out, so a
+    caller that must have them all compares the ids. Does not commit: a caller
+    outside a request (the nightly job) must.
     """
-    updated_ids = []
-    funds = lock_counters(db, fund_ids=[u.mutual_fund_id for u in nav_updates]).funds
-
-    for update_data in nav_updates:
+    parsed = {}
+    for item in nav_updates:
         try:
-            mutual_fund_id = update_data.mutual_fund_id
-            latest_nav = update_data.latest_nav
-            nav_date_str = update_data.nav_date
+            if item.mutual_fund_id in parsed:
+                raise ValueError("it is listed more than once")
+            parsed[item.mutual_fund_id] = nav_from_item(item)
+        except ValueError as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Mutual fund {item.mutual_fund_id}: {e}. Nothing was changed.",
+            )
 
-            # Convert nav_date string to datetime object
-            nav_date = datetime.strptime(nav_date_str, "%d-%m-%Y").replace(tzinfo=timezone.utc)
-
-            db_fund = funds.get(mutual_fund_id)
-            if not db_fund:
-                continue  # Skip if fund not found
-
-            # Update NAV and recalculate current value
-            db_fund.latest_nav = latest_nav
-            db_fund.last_nav_update = nav_date
-            db_fund.current_value = db_fund.total_units * latest_nav
-            db_fund.updated_at = datetime.now(timezone.utc)
-
-            updated_ids.append(mutual_fund_id)
-
-        except (KeyError, ValueError, TypeError):
-            # Skip invalid update data
+    funds = lock_counters(db, fund_ids=list(parsed)).funds
+    updated_ids = []
+    for mutual_fund_id, (nav, nav_date) in parsed.items():
+        db_fund = funds.get(mutual_fund_id)
+        if not db_fund:
             continue
+        db_fund.latest_nav = nav  # type: ignore
+        db_fund.last_nav_update = nav_date  # type: ignore
+        db_fund.current_value = db_fund.total_units * nav  # type: ignore
+        db_fund.updated_at = datetime.now(timezone.utc)  # type: ignore
+        updated_ids.append(mutual_fund_id)
 
     db.flush()
-
     return updated_ids
 
 
@@ -229,7 +229,7 @@ def get_mutual_fund_owner_suggestions(
 
 
 def delete_mutual_fund(db: Session, mutual_fund_id: int) -> None:
-    """Delete a mutual fund if it has zero units."""
+    """Delete a mutual fund that has no units and no transactions."""
     db_fund = lock_counters(db, fund_ids=[mutual_fund_id], for_delete=True).funds.get(
         mutual_fund_id
     )
@@ -243,6 +243,25 @@ def delete_mutual_fund(db: Session, mutual_fund_id: int) -> None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot delete mutual fund with remaining units. Redeem all units first.",
+        )
+
+    history = (
+        db.query(func.count(MfTransaction.mf_transaction_id))
+        .filter(
+            or_(
+                MfTransaction.mutual_fund_id == mutual_fund_id,
+                MfTransaction.target_fund_id == mutual_fund_id,
+            )
+        )
+        .scalar()
+    )
+    if history:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Cannot delete mutual fund with history: {history} "
+                f"transaction{'s' if history != 1 else ''} would be lost. Nothing was changed."
+            ),
         )
 
     db.delete(db_fund)

@@ -81,6 +81,15 @@ def test_fund_with_units_cannot_be_deleted(mf_world, db):
         w.api.delete(f"/ledger/{w.uk}/mutual-fund/{w.fund_a}", expect=400)
 
 
+def test_fund_with_history_cannot_be_deleted(mf_world, db):
+    w = mf_world
+    f.mf_buy(w.api, w.uk, w.fund_a, w.broker, 10, "100.00")
+    f.mf_sell(w.api, w.uk, w.fund_a, w.broker, 10, "120.00")
+    with db.unchanged():
+        body = w.api.delete(f"/ledger/{w.uk}/mutual-fund/{w.fund_a}", expect=400)
+        assert "2 transactions" in detail(body)
+
+
 def test_fund_amc_must_be_in_the_funds_ledger(mf_world, db):
     w = f.add_india(mf_world)
     india_amc = f.amc(w.api, w.india, "HDFC")["amc_id"]
@@ -256,6 +265,16 @@ def test_sell_refusals(mf_world, db):
         f.mf_sell(w.api, w.uk, w.fund_a, w.broker, 1, "10.00", linked_transaction_id=1, expect=400)
         f.mf_sell(w.api, w.uk, w.fund_a, w.broker, 1, "10.00", target_fund_id=w.fund_b, expect=400)
         w.api.post(f"/ledger/{w.uk}/mf-transaction/sell", _buy_body(w), expect=400)
+
+
+@pytest.mark.parametrize("charges", ["10.00", "10.004", "12.00"])
+def test_charges_must_be_less_than_the_sale(mf_world, db, charges):
+    w = mf_world
+    f.mf_buy(w.api, w.uk, w.fund_a, w.broker, 10, "100.00")
+    with db.unchanged():
+        body = f.mf_sell(w.api, w.uk, w.fund_a, w.broker, 1, "10.00", charges=charges,
+                         category_id=w.charges, expect=400)
+        assert "must be less than the sale amount" in detail(body)
 
 
 # -- switch ----------------------------------------------------------------------
@@ -593,3 +612,88 @@ def test_an_amount_that_rounds_to_nothing_is_refused(mf_world, db):
     with db.unchanged():
         f.mf_switch(w.api, w.uk, w.fund_a, w.fund_b, 1, "10.00", 1, "0.004", expect=400)
         f.mf_switch(w.api, w.uk, w.fund_a, w.fund_b, 1, "10.00", "0.0004", "10.00", expect=400)
+
+
+# -- deleting a purchase whose cost a later sale used --------------------------------
+
+
+@pytest.mark.parametrize("first, second, sold", [
+    ("100.00", "1000.00", 50),   # would leave 50 units with -400.00 invested
+    ("100.00", "1000.00", 100),  # no units, -900.00
+    ("1000.00", "10.00", 100),   # no units, 81.82
+])
+def test_a_buy_whose_cost_was_sold_cannot_be_deleted(mf_world, db, first, second, sold):
+    w = mf_world
+    f.mf_buy(w.api, w.uk, w.fund_a, w.broker, 100, first)
+    buy = f.mf_buy(w.api, w.uk, w.fund_a, w.broker, 10, second)
+    sale = f.mf_sell(w.api, w.uk, w.fund_a, w.broker, sold, "500.00")
+    path = f"/ledger/{w.uk}/mf-transaction"
+    with db.unchanged():
+        body = w.api.delete(f"{path}/{buy['mf_transaction_id']}", expect=400)
+        assert "Delete the later records first" in detail(body)
+    w.api.delete(f"{path}/{sale['mf_transaction_id']}")
+    w.api.delete(f"{path}/{buy['mf_transaction_id']}")
+    assert db.fund(w.fund_a)["total_invested_cash"] == D(first)
+
+
+def test_a_cent_of_old_rounding_does_not_block_a_delete(mf_world, db):
+    w = mf_world
+    buy = f.mf_buy(w.api, w.uk, w.fund_a, w.broker, 10, "100.00")
+    db.execute("UPDATE mutual_funds SET total_invested_cash = 100.0100 WHERE mutual_fund_id = %(id)s",
+               id=w.fund_a)
+    w.api.delete(f"/ledger/{w.uk}/mf-transaction/{buy['mf_transaction_id']}")
+    assert db.fund(w.fund_a)["total_invested_cash"] == 0
+
+
+# -- bulk NAV ------------------------------------------------------------------------
+
+
+def _bulk(w, *items, expect=200):
+    updates = [dict(zip(("mutual_fund_id", "latest_nav", "nav_date"), item)) for item in items]
+    return w.api.put(f"/ledger/{w.uk}/mutual-funds/bulk-update-nav", {"updates": updates}, expect=expect)
+
+
+def test_bulk_nav_updates_every_fund(mf_world, db):
+    w = mf_world
+    f.mf_buy(w.api, w.uk, w.fund_a, w.broker, 10, "100.00")
+    body = _bulk(w, (w.fund_a, 12.34567, "15-01-2026"), (w.fund_b, 3, "14-01-2026"))
+    assert body == {"updated_funds": [w.fund_a, w.fund_b], "total_updated": 2}
+    assert _nav_state(db, w.fund_a) == (D("12.3457"), datetime(2026, 1, 15), D("123.46"))
+    assert _nav_state(db, w.fund_b)[:2] == (D("3.0000"), datetime(2026, 1, 14))
+
+
+def test_one_bad_item_refuses_the_whole_bulk_nav(mf_world, db):
+    w = mf_world
+    good = (w.fund_b, 12, "15-01-2026")
+    with db.unchanged():
+        for bad, reason in (
+            ((w.fund_a, 12, "2026-01-15"), "nav_date must be DD-MM-YYYY"),
+            ((w.fund_a, 0.00001, "15-01-2026"), "greater than 0"),
+        ):
+            message = detail(_bulk(w, good, bad, expect=400))
+            assert f"Mutual fund {w.fund_a}" in message and reason in message
+        assert "more than once" in detail(_bulk(w, good, good, expect=400))
+        assert "999" in detail(_bulk(w, good, (999, 12, "15-01-2026"), expect=400))
+
+
+def test_the_nightly_job_counts_an_unusable_price_as_failed(mf_world, db):
+    """One bad price must not stop the other funds."""
+    import asyncio
+
+    from app.schemas.mutual_funds_schema import NavFetchResult
+    from app.services import auto_nav_update_service as job
+
+    w = mf_world
+    for fund_id, name, code in ((w.fund_a, "Fund A", "AAA"), (w.fund_b, "Fund B", "BBB")):
+        w.api.put(f"/ledger/{w.uk}/mutual-fund/{fund_id}", {"name": name, "code": code, "amc_id": w.amc})
+
+    async def fetch(codes):
+        dates = {"AAA": "not a date", "BBB": "15-01-2026"}
+        return [NavFetchResult(scheme_code=c, success=True, nav_value=7, nav_date=dates[c]) for c in codes]
+
+    with job.SessionLocal() as session:
+        [(ledger_id, name, service, funds)] = job._load_ledgers_and_funds(session)
+    result = asyncio.run(job._process_ledger(ledger_id, name, service, funds, fetcher_override=fetch))
+    assert (result.updated, result.failed) == (1, 1)
+    assert db.fund(w.fund_a)["latest_nav"] == 0
+    assert db.fund(w.fund_b)["latest_nav"] == 7

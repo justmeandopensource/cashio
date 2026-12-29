@@ -55,7 +55,7 @@ Cashio is a full-stack personal finance management application supporting multi-
 - Organize funds under **AMCs** (Asset Management Companies)
 - Buy, sell, switch, and transfer units between funds
 - Auto-fetch latest NAV from external services (India AMFI / UK)
-- Bulk NAV update for all funds at once
+- Bulk NAV update for all funds at once (all or none; a bad value is refused by name)
 - **XIRR** (Internal Rate of Return) calculated per fund
 - View full transaction history; edit/delete MF transactions
 - Filter by AMC, owner, asset class; hide zero-balance funds

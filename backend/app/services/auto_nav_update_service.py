@@ -24,7 +24,8 @@ from sqlalchemy.orm import Session
 
 from app.database.connection import SessionLocal
 from app.models.model import Ledger, MutualFund
-from app.repositories.mutual_fund_crud import bulk_update_mutual_fund_navs
+from app.repositories.mutual_fund_crud import (bulk_update_mutual_fund_navs,
+                                               nav_from_item)
 from app.schemas.mutual_funds_schema import BulkNavUpdateItem, NavFetchResult
 from app.services.nav_fetch_helpers import (
     DEFAULT_BASE_BACKOFF_S,
@@ -213,14 +214,25 @@ async def _process_ledger(
             and result.nav_value is not None
             and result.nav_date is not None
         ):
-            for fund in target_funds:
-                update_items.append(
+            try:
+                items = [
                     BulkNavUpdateItem(
                         mutual_fund_id=fund.mutual_fund_id,  # type: ignore[arg-type]
                         latest_nav=result.nav_value,
                         nav_date=result.nav_date,
                     )
+                    for fund in target_funds
+                ]
+                for item in items:
+                    nav_from_item(item)
+            except ValueError as e:
+                # One unusable price must not stop the other funds
+                logger.warning(
+                    "nav_update_unusable_price", scheme_code=result.scheme_code, error=str(e)
                 )
+                failed_codes.append(result.scheme_code)
+                continue
+            update_items.extend(items)
         else:
             failed_codes.append(result.scheme_code)
 

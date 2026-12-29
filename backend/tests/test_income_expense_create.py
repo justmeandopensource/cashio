@@ -349,3 +349,13 @@ def test_no_category_is_allowed(world, db):
     assert db.transaction(row["transaction_id"])["category_id"] is None
     split = f.split_expense(w.api, w.uk, w.current, [(None, "4.00"), (w.groceries, "6.00")])
     assert [s["category_id"] for s in db.splits(split["transaction_id"])] == [None, w.groceries]
+
+
+def test_tag_names_are_trimmed_and_repeats_count_once(world, db):
+    w = world
+    tags = [{"name": "food"}, {"name": " food "}]
+    row = f.expense(w.api, w.uk, w.current, "1.00", w.groceries, tags=tags)
+    assert db.tag_names(row["transaction_id"]) == ["food"]
+    with db.unchanged():
+        f.expense(w.api, w.uk, w.current, "1.00", w.groceries, tags=[{"name": "x" * 51}], expect=422)
+        f.expense(w.api, w.uk, w.current, "1.00", w.groceries, tags=[{"name": " "}], expect=422)

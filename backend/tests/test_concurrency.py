@@ -253,3 +253,16 @@ def test_locks_out_of_order_or_after_a_write_raise(mf_world, session):
     session.get(Account, mf_world.current).notes = "changed"
     with pytest.raises(RuntimeError, match="unsaved changes"):
         lock_counters(session, account_ids=[mf_world.current])
+
+
+def test_two_expenses_with_the_same_new_tag(world, db):
+    """Before: the second insert broke the unique name and the expense was refused."""
+    w = world
+    add = lambda account: lambda: f.expense(
+        w.api, w.uk, account, 5, w.groceries, tags=[{"name": "holiday"}])
+    with gate(db, "tags") as release:
+        with started(add(w.current), add(w.card)) as results:
+            release(2)
+            rows = results()
+    assert db.count("tags") == 1
+    assert [db.tag_names(r["transaction_id"]) for r in rows] == [["holiday"]] * 2

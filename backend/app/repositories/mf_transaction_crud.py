@@ -15,6 +15,7 @@ from app.schemas import mutual_funds_schema
 
 
 _THOUSANDTH = Decimal("0.001")
+_COST_ROUNDING = Decimal("0.05")  # as in integrity_service's cost basis check
 
 
 def _units(value) -> Decimal:
@@ -141,6 +142,14 @@ def create_mf_transaction(
                 total_amount = amount_excluding_charges + other_charges
             else:  # sell
                 total_amount = amount_excluding_charges - other_charges
+                if total_amount <= 0:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            f"Charges ({other_charges}) must be less than the sale amount "
+                            f"({amount_excluding_charges}). Nothing was changed."
+                        ),
+                    )
 
             fund = _lock_for_trade(db, transaction_data)
 
@@ -447,6 +456,27 @@ def update_mf_transaction(
     return db_transaction
 
 
+def _check_cost_after_taking_units_back(fund: MutualFund) -> None:
+    """Refuse to delete a buy or switch-in whose cost a later sale has used.
+
+    A sale takes its cost from the average of every unit held at the time. If
+    the buy goes afterwards, what is left can be less than 0, or a cost with no
+    units. Older records can leave a cent or so of rounding; that is cleared.
+    """
+    invested, units = fund.total_invested_cash, fund.total_units
+    if invested < 0 or (units == 0 and invested != 0):  # type: ignore
+        if units == 0 and abs(invested) <= _COST_ROUNDING:  # type: ignore
+            fund.total_invested_cash = Decimal("0")  # type: ignore
+            return
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Units of this purchase were sold or switched out later, and those "
+                "records use its cost. Delete the later records first. Nothing was changed."
+            ),
+        )
+
+
 def _take_trade_back(db: Session, fund: MutualFund, row: MfTransaction) -> None:
     """Undo one record's effect on its fund, before the record is deleted."""
     from app.repositories.mutual_fund_crud import apply_fund_change
@@ -454,9 +484,11 @@ def _take_trade_back(db: Session, fund: MutualFund, row: MfTransaction) -> None:
     cost_basis = row.cost_basis_of_units_sold or Decimal("0")
     if row.transaction_type == "buy":  # type: ignore
         apply_fund_change(fund, -row.units, -row.amount_excluding_charges)  # type: ignore
+        _check_cost_after_taking_units_back(fund)
         fund.external_cash_invested -= row.amount_excluding_charges  # type: ignore
     elif row.transaction_type == "switch_in":  # type: ignore
         apply_fund_change(fund, -row.units, -cost_basis)  # type: ignore
+        _check_cost_after_taking_units_back(fund)
     else:  # sell, switch_out
         apply_fund_change(fund, row.units, cost_basis)  # type: ignore
         fund.total_realized_gain -= row.realized_gain or Decimal("0")  # type: ignore

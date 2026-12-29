@@ -531,20 +531,26 @@ def bulk_update_nav(
 ):
     """Bulk update NAV for multiple mutual funds."""
     # Validate that all funds belong to this ledger
-    fund_ids = [update.mutual_fund_id for update in request.updates]
-    funds = db.query(MutualFund).filter(
-        MutualFund.mutual_fund_id.in_(fund_ids),
-        MutualFund.ledger_id == ledger_id
-    ).all()
-
-    if len(funds) != len(fund_ids):
+    fund_ids = {update.mutual_fund_id for update in request.updates}
+    found = {
+        row[0]
+        for row in db.query(MutualFund.mutual_fund_id).filter(
+            MutualFund.mutual_fund_id.in_(fund_ids),
+            MutualFund.ledger_id == ledger_id
+        )
+    }
+    missing = fund_ids - found
+    if not missing:
+        updated_ids = bulk_update_mutual_fund_navs(db=db, nav_updates=request.updates)
+        missing = fund_ids - set(updated_ids)  # deleted by another request meanwhile
+    if missing:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Some mutual funds not found or don't belong to this ledger"
+            detail=(
+                "Some mutual funds not found or don't belong to this ledger: "
+                f"{', '.join(map(str, sorted(missing)))}. Nothing was changed."
+            ),
         )
-
-    # Perform bulk update
-    updated_ids = bulk_update_mutual_fund_navs(db=db, nav_updates=request.updates)
 
     return mutual_funds_schema.BulkNavUpdateResponse(
         updated_funds=updated_ids,

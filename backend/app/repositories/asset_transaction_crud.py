@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import List, Optional
 
 from fastapi import HTTPException, status
@@ -9,12 +9,52 @@ from app.models.model import AssetTransaction, PhysicalAsset, Account, Transacti
 from app.database.unit_of_work import flush_and_expire
 from app.repositories.locks import (lock_asset_transactions, lock_counters,
                                     lock_transactions)
-from app.repositories.transaction_crud import book_on_account
+from app.repositories.transaction_crud import _money, book_on_account
 from app.schemas.physical_assets_schema import AssetTransactionCreate, AssetTransactionUpdate
+
+
+_MILLIONTH = Decimal("0.000001")
+
+
+def _round_trade(quantity, price_per_unit) -> tuple[Decimal, Decimal]:
+    """A trade's quantity and total as they are stored; 400 when either rounds to 0."""
+    quantity = Decimal(str(quantity)).quantize(_MILLIONTH, rounding=ROUND_HALF_UP)
+    if quantity <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Quantity must be greater than 0 after rounding to 6 decimals. Nothing was changed.",
+        )
+    total = _money(quantity * Decimal(str(price_per_unit)))
+    if total <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Total must be greater than 0 after rounding to 2 decimals. Nothing was changed.",
+        )
+    return quantity, total
+
+
+def _replay(trades: List[AssetTransaction]) -> Optional[tuple[Decimal, Decimal]]:
+    """Quantity and average cost after these trades; None if more is sold than held."""
+    quantity = cost = average = Decimal("0")
+    for tx in trades:
+        if tx.transaction_type == "buy":
+            quantity += tx.quantity
+            cost += tx.total_amount
+            average = cost / quantity
+        else:
+            if tx.quantity > quantity:
+                return None
+            quantity -= tx.quantity
+            cost -= tx.quantity * average  # a sale keeps the average cost
+            if quantity == 0:
+                cost = average = Decimal("0")
+    return quantity, average
 
 
 def create_asset_transaction(db: Session, ledger_id: int, transaction_data: AssetTransactionCreate) -> AssetTransaction:
     """Create a new asset transaction (buy or sell)."""
+    quantity, total_amount = _round_trade(transaction_data.quantity, transaction_data.price_per_unit)
+
     # Validate physical asset exists and belongs to the ledger
     physical_asset = (
         db.query(PhysicalAsset)
@@ -56,15 +96,12 @@ def create_asset_transaction(db: Session, ledger_id: int, transaction_data: Asse
             detail="Invalid physical_asset_id: Physical asset not found or doesn't belong to this ledger"
         )
 
-    # Calculate total amount
-    total_amount = Decimal(str(transaction_data.quantity)) * Decimal(str(transaction_data.price_per_unit))
-
     # For sell transactions, validate sufficient quantity
     if transaction_data.transaction_type == "sell":
-        if physical_asset.total_quantity < Decimal(str(transaction_data.quantity)):
+        if physical_asset.total_quantity < quantity:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Insufficient asset quantity. Available: {physical_asset.total_quantity}, Requested: {transaction_data.quantity}"
+                detail=f"Insufficient asset quantity. Available: {physical_asset.total_quantity}, Requested: {quantity}"
             )
 
     # For buy transactions, validate sufficient account balance
@@ -81,7 +118,7 @@ def create_asset_transaction(db: Session, ledger_id: int, transaction_data: Asse
         account=account,
         physical_asset=physical_asset,
         transaction_type=transaction_data.transaction_type,
-        quantity=Decimal(str(transaction_data.quantity)),
+        quantity=quantity,
         price_per_unit=Decimal(str(transaction_data.price_per_unit)),
         total_amount=total_amount,
         transaction_date=transaction_data.transaction_date
@@ -92,7 +129,7 @@ def create_asset_transaction(db: Session, ledger_id: int, transaction_data: Asse
         ledger_id=ledger_id,
         physical_asset_id=transaction_data.physical_asset_id,
         transaction_type=transaction_data.transaction_type,
-        quantity=Decimal(str(transaction_data.quantity)),
+        quantity=quantity,
         price_per_unit=Decimal(str(transaction_data.price_per_unit)),
         total_amount=total_amount,
         account_id=transaction_data.account_id,
@@ -108,13 +145,13 @@ def create_asset_transaction(db: Session, ledger_id: int, transaction_data: Asse
     # Update physical asset quantities and costs
     from app.repositories.physical_asset_crud import update_asset_quantities_and_costs
 
-    quantity_change = transaction_data.quantity if transaction_data.transaction_type == "buy" else -transaction_data.quantity
+    quantity_change = quantity if transaction_data.transaction_type == "buy" else -quantity
     cost_for_update = total_amount if transaction_data.transaction_type == "buy" else Decimal('0')
 
     update_asset_quantities_and_costs(
         db=db,
         physical_asset_id=transaction_data.physical_asset_id,
-        quantity_change=Decimal(str(quantity_change)),
+        quantity_change=quantity_change,
         total_cost=cost_for_update,
         price_per_unit=Decimal(str(transaction_data.price_per_unit))
     )
@@ -258,36 +295,19 @@ def delete_asset_transaction(db: Session, asset_transaction_id: int) -> bool:
         .all()
     )
 
-    # Reset asset state
-    new_total_quantity = Decimal('0')
-    new_average_cost = Decimal('0')
-    current_total_cost = Decimal('0')
-
-    # Replay remaining transactions
-    for tx in remaining_transactions:
-        if tx.transaction_type == 'buy':
-            new_total_quantity += tx.quantity
-            current_total_cost += tx.total_amount
-            if new_total_quantity > 0:
-                new_average_cost = current_total_cost / new_total_quantity
-        elif tx.transaction_type == 'sell':
-            quantity_to_sell = tx.quantity
-            if new_total_quantity >= quantity_to_sell:
-                # Cost basis is reduced by the average cost of the sold units
-                cost_of_sold_assets = quantity_to_sell * new_average_cost
-                current_total_cost -= cost_of_sold_assets
-                new_total_quantity -= quantity_to_sell
-                # Average cost does not change on a sale
-            else:
-                # This indicates data inconsistency, should ideally not happen
-                new_total_quantity = Decimal('0')
-                current_total_cost = Decimal('0')
-
-    # After replaying, if quantity is zero, average cost should also be zero
-    if new_total_quantity <= 0:
-        new_average_cost = Decimal('0')
-        current_total_cost = Decimal('0')
-        new_total_quantity = Decimal('0')
+    # Date order, unless a sale is dated before the buy it was entered after
+    state = _replay(remaining_transactions) or _replay(
+        sorted(remaining_transactions, key=lambda tx: tx.asset_transaction_id)
+    )
+    if state is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "This purchase was sold later: without it, more would be sold than was "
+                "held. Delete the later sale first. Nothing was changed."
+            ),
+        )
+    new_total_quantity, new_average_cost = state
 
     # --- Step 3: Update the asset with the recalculated state ---
     physical_asset.total_quantity = new_total_quantity

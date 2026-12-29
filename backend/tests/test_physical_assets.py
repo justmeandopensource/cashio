@@ -199,3 +199,39 @@ def test_manual_price_update_revalues_the_holding(asset_world, db):
     rows = w.api.get(f"/ledger/{w.uk}/physical-assets/{w.gold}/transactions")
     assert [(r["transaction_type"], r["account_name"]) for r in rows] == [("buy", "Current")]
     assert len(w.api.get(f"/ledger/{w.uk}/asset-transactions")) == 1
+
+
+def test_a_trade_that_rounds_to_nothing_is_refused(asset_world, db):
+    w = asset_world
+    f.asset_buy(w.api, w.uk, w.gold, w.current, 1, 50)
+    for trade in (f.asset_buy, f.asset_sell):
+        with db.unchanged():
+            body = trade(w.api, w.uk, w.gold, w.current, 0.0000004, 50, expect=400)
+            assert "Quantity must be greater than 0" in detail(body)
+            body = trade(w.api, w.uk, w.gold, w.current, 0.0001, 10, expect=400)
+            assert "Total must be greater than 0" in detail(body)
+
+
+def test_a_buy_that_was_sold_cannot_be_deleted(asset_world, db):
+    """Before: the holding was silently set to 0."""
+    w = asset_world
+    buy = f.asset_buy(w.api, w.uk, w.gold, w.current, 10, 10, date=D1)
+    sale = f.asset_sell(w.api, w.uk, w.gold, w.current, 8, 12, date=D2)
+    path = f"/ledger/{w.uk}/asset-transaction"
+    with db.unchanged():
+        body = w.api.delete(f"{path}/{buy['asset_transaction_id']}", expect=400)
+        assert "Delete the later sale first" in detail(body)
+    w.api.delete(f"{path}/{sale['asset_transaction_id']}")
+    w.api.delete(f"{path}/{buy['asset_transaction_id']}")
+    assert _state(db, w.gold) == (0, 0, 0, 0)
+
+
+@pytest.mark.expect_warnings(asset_sell_before_buy=1)
+def test_a_backdated_sale_does_not_change_the_quantity_on_delete(asset_world, db):
+    """Before: the sale, dated before the buy, was dropped from the recount."""
+    w = asset_world
+    f.asset_buy(w.api, w.uk, w.gold, w.current, 10, 10, date=D3)
+    f.asset_sell(w.api, w.uk, w.gold, w.current, 8, 12, date=D1)
+    extra = f.asset_buy(w.api, w.uk, w.gold, w.current, 1, 10, date=D3)
+    w.api.delete(f"/ledger/{w.uk}/asset-transaction/{extra['asset_transaction_id']}")
+    assert _state(db, w.gold)[:2] == (D("2"), D("10.00"))
