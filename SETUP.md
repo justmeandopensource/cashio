@@ -182,6 +182,33 @@ Cashio 26.5.0 introduced the migrations. Older databases carry no schema revisio
   - bring the old database to the 26.4.0 schema by hand, using the listed differences, and start again; or
   - for a development database you do not need, start from an empty one: `./cashio-stack down all`, remove the `postgres_data` volume, and start again.
 
+### Rows the upgrade refuses
+
+Since 26.7.0 the database itself enforces the basic rules for money rows. An older database is checked first. If a row breaks a rule, the backend does not start, nothing is changed, and the log (`database_upgrade_failed`) names the table, the rule and the row ids, for example:
+
+```
+Rows in transactions break a rule this version enforces: exactly one of credit and debit must be above 0. Ids: 812. Correct them first; nothing was changed.
+```
+
+The rules:
+
+| Table | Rule |
+|---|---|
+| `transactions` | Exactly one of `credit` and `debit` is above 0 |
+| `transactions` | `is_transfer`, `transfer_id` and `transfer_type` are set together or not at all |
+| `transactions` | A row is only one of transfer, mutual fund and physical asset |
+| `transactions` | A transfer has at most one source and one destination leg |
+| `transaction_splits` | No negative amounts, and not both a credit and a debit |
+| `mf_transactions`, `asset_transactions` | `units` and `quantity` are above 0 |
+| `mutual_funds`, `physical_assets` | `total_units` and `total_quantity` are not negative |
+
+Cashio 26.6.2 and later cannot write such rows, so they come from an older version or from hand-written SQL. To correct them:
+
+1. Go back to the version you ran before; the database is unchanged, so it still starts.
+2. Take a backup (`BACKUP_RESTORE.md`).
+3. Correct or remove the listed rows, in the app where it allows it, otherwise with SQL. Account balances and fund or asset totals are stored separately, so a change made with SQL does not update them: check `GET /ledger/{id}/integrity` afterwards.
+4. Upgrade again. One rule is reported at a time, so another may follow.
+
 ---
 
 ## Running the Tests

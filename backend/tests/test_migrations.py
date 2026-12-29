@@ -552,6 +552,68 @@ def test_0003_recalculates_drifted_averages_and_nothing_else(at_0001):
     assert [row[1] for row in after] == ["65.7757", "33.3333", "7.0000", "12.5000"]
 
 
+# -- revision 0004 -----------------------------------------------------------------------
+
+
+@pytest.fixture
+def at_0003(at_0001):
+    engine = create_engine(scratch_url(at_0001), poolclass=NullPool)
+    with engine.begin() as conn:
+        command.upgrade(migrate._config(conn), "0003")
+    return at_0001
+
+
+def test_0004_adds_the_rules_and_changes_no_row(at_0003):
+    before_rows, before_facts = rows_of(at_0003), facts_of(at_0003)
+    engine = create_engine(scratch_url(at_0003), poolclass=NullPool)
+    with engine.begin() as conn:
+        command.upgrade(migrate._config(conn), "0004")
+    assert rows_of(at_0003) == before_rows
+    assert set(diff_facts(facts_of(at_0003), before_facts)) == {
+        f"tables.{name}: not expected" for name in (
+            "transactions.constraints.transactions_one_side_check",
+            "transactions.constraints.transactions_transfer_fields_check",
+            "transactions.constraints.transactions_one_kind_check",
+            "transactions.indexes.uq_transactions_transfer_leg",
+            "transaction_splits.constraints.transaction_splits_amounts_check",
+            "mf_transactions.constraints.mf_transactions_units_check",
+            "asset_transactions.constraints.asset_transactions_quantity_check",
+            "mutual_funds.constraints.mutual_funds_total_units_check",
+            "physical_assets.constraints.physical_assets_total_quantity_check",
+        )
+    }
+
+
+TRANSFER_ROWS = """INSERT INTO transactions (transaction_id, account_id, credit, debit, date, is_split,
+    is_transfer, transfer_id, transfer_type, created_at)
+    SELECT id, 1, 5, 0, now(), false, true, '00000000-0000-0000-0000-000000000001', 'source', now()
+    FROM generate_series(50, 51) id"""
+
+
+@pytest.mark.parametrize("change, said", [
+    ("UPDATE transactions SET credit = 0", "transactions .*credit and debit.* Ids: 1\\."),
+    ("UPDATE transactions SET is_transfer = true", "set together.* Ids: 1\\."),
+    ("UPDATE transactions SET is_mf_transaction = true, is_asset_transaction = true", "only one of.* Ids: 1\\."),
+    ("INSERT INTO transaction_splits (split_id, transaction_id, credit, debit) VALUES (7, 1, 0, -1)",
+     "a split must not be negative.* Ids: 7\\."),
+    ("UPDATE mf_transactions SET units = 0", "units must be above 0.* Ids: 1\\."),
+    ("UPDATE asset_transactions SET quantity = 0", "quantity must be above 0.* Ids: 1\\."),
+    ("UPDATE mutual_funds SET total_units = -1", "total_units must not be negative.* Ids: 1\\."),
+    ("UPDATE physical_assets SET total_quantity = -1", "total_quantity must not be negative.* Ids: 1\\."),
+    (TRANSFER_ROWS, "one source and one destination leg.* Ids: 50, 51\\."),
+])
+def test_0004_refuses_a_breaking_row_by_id(at_0003, change, said):
+    """Startup and restore both stop here; the restore shows the message."""
+    from app.routers import system_router
+
+    scratch_sql(at_0003, change)
+    before_rows, before_facts = rows_of(at_0003), facts_of(at_0003)
+    with pytest.raises(system_router.OperationError, match=said):
+        system_router._migrate_scratch(at_0003)
+    assert revision_of(at_0003) == "0003"
+    assert (rows_of(at_0003), facts_of(at_0003)) == (before_rows, before_facts)
+
+
 # -- T6 and T7: refusals -------------------------------------------------------------------
 
 

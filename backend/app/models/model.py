@@ -230,6 +230,20 @@ class Transaction(Base):
     )
 
     __table_args__ = (
+        # The rules every money row must follow, as revision 0004 adds them.
+        CheckConstraint(
+            "(credit > 0 AND debit = 0) OR (debit > 0 AND credit = 0)",
+            name="transactions_one_side_check",
+        ),
+        CheckConstraint(
+            "is_transfer = (transfer_id IS NOT NULL) AND is_transfer = (transfer_type IS NOT NULL)",
+            name="transactions_transfer_fields_check",
+        ),
+        CheckConstraint(
+            "is_transfer::int + is_mf_transaction::int + is_asset_transaction::int <= 1",
+            name="transactions_one_kind_check",
+        ),
+        Index("uq_transactions_transfer_leg", "transfer_id", "transfer_type", unique=True),
         Index("idx_transactions_account_id", "account_id"),
         Index("idx_transactions_category_id", "category_id"),
         Index("idx_transactions_date", "date"),
@@ -256,6 +270,14 @@ class TransactionSplit(Base):
 
     transaction = relationship("Transaction", back_populates="splits")
     category = relationship("Category")
+
+    __table_args__ = (
+        # 0/0 is allowed: a split of 0.004 is accepted and rounds to nothing
+        CheckConstraint(
+            "credit >= 0 AND debit >= 0 AND NOT (credit > 0 AND debit > 0)",
+            name="transaction_splits_amounts_check",
+        ),
+    )
 
 
 class Tag(Base):
@@ -348,6 +370,7 @@ class PhysicalAsset(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("total_quantity >= 0", name="physical_assets_total_quantity_check"),
         UniqueConstraint("ledger_id", "name", name="uq_ledger_physical_asset_name"),
         Index("idx_physical_assets_ledger_id", "ledger_id"),
         Index("idx_physical_assets_asset_type_id", "asset_type_id"),
@@ -382,6 +405,7 @@ class AssetTransaction(Base):
     financial_transaction = relationship("Transaction")
 
     __table_args__ = (
+        CheckConstraint("quantity > 0", name="asset_transactions_quantity_check"),
         Index("idx_asset_transactions_ledger_id", "ledger_id"),
         Index("idx_asset_transactions_asset_id", "physical_asset_id"),
         Index("idx_asset_transactions_account_id", "account_id"),
@@ -476,6 +500,7 @@ class MutualFund(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("total_units >= 0", name="mutual_funds_total_units_check"),
         Index("idx_mutual_funds_ledger_id", "ledger_id"),
         Index("idx_mutual_funds_amc_id", "amc_id"),
         Index("idx_mutual_funds_ledger_name_owner", "ledger_id", "name", text("COALESCE(owner, '')"), unique=True),
@@ -547,6 +572,7 @@ class MfTransaction(Base):
     linked_charge_transaction = relationship("Transaction", foreign_keys=[linked_charge_transaction_id])
 
     __table_args__ = (
+        CheckConstraint("units > 0", name="mf_transactions_units_check"),
         Index("idx_mf_transactions_ledger_id", "ledger_id"),
         Index("idx_mf_transactions_mutual_fund_id", "mutual_fund_id"),
         Index("idx_mf_transactions_account_id", "account_id"),

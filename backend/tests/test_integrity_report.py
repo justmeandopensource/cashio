@@ -150,10 +150,12 @@ def test_a_fault_in_one_ledger_stays_out_of_the_others_report(world2, db):
 @pytest.mark.no_integrity_guard
 def test_findings_are_capped_at_500_but_counts_are_complete(world, db):
     w = world
-    db.plant_transaction(w.current, credit=0, debit=0, count=600)
+    db.plant_transaction(w.current, credit=1, count=600, is_mf_transaction=True)
+    db.execute("UPDATE accounts SET balance = 600, net_balance = opening_balance + 600 "
+               "WHERE account_id = %(id)s", id=w.current)
     rep = report(w.api, w.uk)
     assert rep["ok"] is False
-    assert rep["summary"]["by_code"] == {"transaction_amount_shape": 600}
+    assert rep["summary"]["by_code"] == {"flag_without_record": 600}
     assert (rep["summary"]["errors"], rep["summary"]["warnings"]) == (600, 0)
     assert rep["summary"]["truncated"] is True and len(rep["findings"]) == 500
     assert rep["summary"]["checked"]["transactions"] == 600
@@ -161,16 +163,17 @@ def test_findings_are_capped_at_500_but_counts_are_complete(world, db):
 
 @pytest.mark.no_integrity_guard
 def test_errors_are_listed_before_warnings(world, db):
-    """category_is_group sorts before transaction_amount_shape by name, but
+    """category_is_group sorts before split_parent_without_splits by name, but
     it is a warning, so it comes second."""
     w = world
+    other = f.expense(w.api, w.uk, w.current, "6.00", w.groceries)["transaction_id"]
     tid = f.expense(w.api, w.uk, w.current, "5.00", w.groceries)["transaction_id"]
     db.execute("UPDATE transactions SET category_id = %(c)s WHERE transaction_id = %(t)s",
                c=w.living, t=tid)
-    db.plant_transaction(w.current, credit=0, debit=0)
+    db.execute("UPDATE transactions SET is_split = true WHERE transaction_id = %(t)s", t=other)
     rep = report(w.api, w.uk)
     assert [(x["severity"], x["code"]) for x in rep["findings"]] == [
-        ("error", "transaction_amount_shape"), ("warning", "category_is_group")]
+        ("error", "split_parent_without_splits"), ("warning", "category_is_group")]
     assert (rep["summary"]["errors"], rep["summary"]["warnings"], rep["ok"]) == (1, 1, False)
     assert findings(rep, "category_is_group")[0]["details"] == {"category_id": w.living}
 

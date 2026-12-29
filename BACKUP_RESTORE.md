@@ -45,6 +45,7 @@ The restore never touches the current database until the backup has loaded and c
    - A backup from an older version is upgraded.
    - A backup from before Cashio 26.5.0 has no schema revision. It is accepted if its schema is the one Cashio 26.4.0 had (as in production, or as 26.4.0 creates it); see `SETUP.md`, "Databases from before 26.5.0".
    - **Refused:** a backup made by a newer Cashio than the one running ("The backup was made by a newer Cashio than this one"), and a pre-26.5.0 backup with any other schema ("The backup's schema cannot be upgraded to this Cashio's", followed by the differences).
+   - **Also refused:** a backup from before 26.7.0 that holds a malformed money row, for example a transaction with no amount. The message names the table, the rule and the row ids. Restore the backup with the Cashio version that made it, correct the rows there and take a new backup; see `SETUP.md`, "Rows the upgrade refuses".
 5. **Back up the current database** to `cashio_backup_<timestamp>_pre-restore.sql.gz` in the backups list. If this fails, the restore stops.
 6. **Swap by rename** in one transaction: the current database becomes `<db>_old_<timestamp>` and the scratch database takes its name.
 

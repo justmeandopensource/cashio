@@ -1,7 +1,8 @@
 """One planted fault per integrity finding code.
 
 Each case builds a little clean data through the API, breaks one thing by SQL and
-states the report's exact ``by_code``. A few faults cannot be planted without
+states the report's exact ``by_code``. What the schema refuses cannot be
+planted: those shapes are in test_constraints.py. A few faults cannot be planted without
 tripping a second check; those companion codes are part of the expectation on purpose,
 with the reason next to them.
 
@@ -147,26 +148,6 @@ def check_partly_explained(rep, w, _):
     assert finding["details"]["unexplained"] == 3.0
 
 
-def row_with_no_amount(w, db):
-    db.plant_transaction(w.current, credit=0, debit=0)
-
-
-def row_with_both_amounts(w, db):
-    db.plant_transaction(w.current, credit=5, debit=5)  # nets to nothing: the balance still agrees
-
-
-def transfer_flag_without_transfer_id(w, db):
-    _tx(db, _income(w), is_transfer=True)
-
-
-def transfer_type_without_transfer_flag(w, db):
-    _tx(db, _income(w), transfer_type="source")
-
-
-def row_flagged_as_both_mf_and_asset(w, db):
-    _tx(db, _income(w), is_mf_transaction=True, is_asset_transaction=True)
-
-
 def split_flag_without_splits(w, db):
     _tx(db, _income(w), is_split=True)
 
@@ -197,20 +178,6 @@ def check_mf_net_rule(rep, w, _):
     assert (finding["stored"], finding["expected"]) == (34.0, 35.0)
 
 
-def negative_split(w, db):
-    tid = _split(w)  # 60 + 40 becomes 110 - 10: still adds up, but one row is negative
-    db.execute("UPDATE transaction_splits SET debit = CASE WHEN category_id = %(c)s THEN 110 ELSE -10 END "
-               "WHERE transaction_id = %(t)s", t=tid, c=w.groceries)
-
-
-def two_sided_split(w, db):
-    tid = _split(w)  # 60 + 40 becomes (65 debit and 5 credit) + 35: debits still add up to 100
-    db.execute("UPDATE transaction_splits SET debit = 65, credit = 5 WHERE transaction_id = %(t)s "
-               "AND category_id = %(c)s", t=tid, c=w.groceries)
-    db.execute("UPDATE transaction_splits SET debit = 35 WHERE transaction_id = %(t)s "
-               "AND category_id = %(c)s", t=tid, c=w.utilities)
-
-
 def splits_under_a_plain_row(w, db):
     _tx(db, _split(w), is_split=False)
 
@@ -221,12 +188,6 @@ def transfer_with_one_leg(w, db):
     _shift_balance(db, w.savings, "-40.00")
 
 
-def transfer_with_three_legs(w, db):
-    tid, _, _ = _transfer(w, db)
-    db.plant_transaction(w.card, credit=40, is_transfer=True, transfer_id=tid, transfer_type="destination")
-    _shift_balance(db, w.card, "-40.00")
-
-
 def transfer_to_another_users_account(w, db):
     _, _, dst = _transfer(w, db)
     _tx(db, dst, account_id=w.bob.account)
@@ -234,9 +195,10 @@ def transfer_to_another_users_account(w, db):
     _shift_balance(db, w.bob.account, "40.00")
 
 
-def transfer_with_two_source_legs(w, db):
-    _, _, dst = _transfer(w, db)
-    _tx(db, dst, transfer_type="source")
+def transfer_source_is_a_credit(w, db):
+    _, src, _ = _transfer(w, db)
+    _tx(db, src, debit=0, credit=40)
+    _shift_balance(db, w.current, "80.00")
 
 
 def transfer_onto_the_same_account(w, db):
@@ -244,11 +206,6 @@ def transfer_onto_the_same_account(w, db):
     _tx(db, dst, account_id=w.current)
     _shift_balance(db, w.savings, "-40.00")
     _shift_balance(db, w.current, "40.00")
-
-
-def transfer_leg_not_flagged(w, db):
-    _, _, dst = _transfer(w, db)
-    _tx(db, dst, is_transfer=False)
 
 
 def transfer_destination_amount_differs(w, db):
@@ -542,31 +499,15 @@ FAULTS = [
     Fault("account_balance_mismatch", mf_buy_on_liability_plus_other_drift,
           {"account_balance_mismatch": 1}, check_partly_explained),
     # rows and splits
-    Fault("transaction_amount_shape", row_with_no_amount, {"transaction_amount_shape": 1}),
-    Fault("transaction_amount_shape", row_with_both_amounts, {"transaction_amount_shape": 1}),
-    Fault("transaction_flags_inconsistent", transfer_flag_without_transfer_id,
-          {"transaction_flags_inconsistent": 1}),
-    Fault("transaction_flags_inconsistent", transfer_type_without_transfer_flag,
-          {"transaction_flags_inconsistent": 1}),
-    # two flags and no record behind either: both checks speak
-    Fault("transaction_flags_inconsistent", row_flagged_as_both_mf_and_asset,
-          {"transaction_flags_inconsistent": 1, "flag_without_record": 1}),
     Fault("split_parent_without_splits", split_flag_without_splits, {"split_parent_without_splits": 1}),
     Fault("split_sum_mismatch", splits_do_not_add_up, {"split_sum_mismatch": 1}, check_both_sides_rule),
     Fault("split_sum_mismatch", mf_sell_splits_do_not_net, {"split_sum_mismatch": 1}, check_mf_net_rule),
-    Fault("split_amount_shape", negative_split, {"split_amount_shape": 1}),
-    # the stray 5.00 credit also has no counterpart on the parent
-    Fault("split_amount_shape", two_sided_split, {"split_amount_shape": 1, "split_sum_mismatch": 1}),
     Fault("splits_on_unsplit_transaction", splits_under_a_plain_row, {"splits_on_unsplit_transaction": 1}),
     # transfers
     Fault("transfer_leg_count", transfer_with_one_leg, {"transfer_leg_count": 1}),
-    Fault("transfer_leg_count", transfer_with_three_legs, {"transfer_leg_count": 1}),
     Fault("transfer_cross_user", transfer_to_another_users_account, {"transfer_cross_user": 1}),
-    Fault("transfer_leg_roles", transfer_with_two_source_legs, {"transfer_leg_roles": 1}),
+    Fault("transfer_leg_roles", transfer_source_is_a_credit, {"transfer_leg_roles": 1}),
     Fault("transfer_leg_roles", transfer_onto_the_same_account, {"transfer_leg_roles": 1}),
-    # a leg with a transfer_id but no is_transfer flag also breaks the row-flag rule
-    Fault("transfer_leg_roles", transfer_leg_not_flagged,
-          {"transfer_leg_roles": 1, "transaction_flags_inconsistent": 1}),
     Fault("transfer_amount_mismatch", transfer_destination_amount_differs, {"transfer_amount_mismatch": 1}),
     Fault("transfer_amount_mismatch", transfer_fee_was_dropped_by_an_old_client,
           {"transfer_amount_mismatch": 1}, check_fee_mismatch),
@@ -655,7 +596,7 @@ def test_every_finding_code_has_a_fault():
     in_service = set(codes_in_service())
     with_a_firing_case = {fault.code for fault in FAULTS if fault.code in fault.expected}
     assert in_service == with_a_firing_case
-    assert len(in_service) == 32
+    assert len(in_service) == 29
 
 
 def test_severities_are_as_documented():

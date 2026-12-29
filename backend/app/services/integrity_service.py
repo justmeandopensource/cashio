@@ -5,9 +5,8 @@ totals) from the rows they summarise and checks the structural invariants the
 write code relies on (transfer pairs, split sums, MF/asset cash legs, links,
 ownership). Nothing is written: the whole report runs in one REPEATABLE READ
 READ ONLY transaction, so every query sees the same snapshot and nothing can
-be written. Transfers and MF/asset trades still commit several times per
-request, so a report taken while one is in flight can show its half-done
-state; re-running clears it.
+be written. Shapes the schema itself refuses (the CHECK constraints and the
+unique transfer leg in models/model.py) are not checked again here.
 
 Severity: an error is wrong money or counters, a row the API can no longer
 edit or delete, or a link to another user's or ledger's data. A warning is a
@@ -154,7 +153,6 @@ def build_integrity_report(db: Session, ledger_id: int) -> IntegrityReport:
         out = _Findings()
         checked = IntegrityChecked()
         checked.accounts, checked.transactions = _check_accounts(db, ledger_id, out)
-        _check_transaction_rows(db, ledger_id, out)
         checked.split_parents = _check_splits(db, ledger_id, out)
         checked.transfers = _check_transfers(db, ledger_id, out)
         checked.mf_transactions, checked.mutual_funds = _check_mutual_funds(
@@ -280,62 +278,6 @@ def _check_accounts(db: Session, lid: int, out: _Findings) -> tuple[int, int]:
 # --------------------------------------------------------------------------
 
 
-def _check_transaction_rows(db: Session, lid: int, out: _Findings) -> None:
-    rows = _rows(
-        db,
-        """
-        SELECT t.transaction_id, t.account_id, t.credit, t.debit, t.is_transfer,
-               t.is_mf_transaction, t.is_asset_transaction, t.transfer_id::text AS transfer_id,
-               t.transfer_type::text AS transfer_type
-        FROM transactions t
-        JOIN accounts a ON a.account_id = t.account_id
-        WHERE a.ledger_id = :lid AND (
-              NOT ((t.credit > 0 AND t.debit = 0) OR (t.debit > 0 AND t.credit = 0))
-           OR t.is_transfer <> (t.transfer_id IS NOT NULL)
-           OR t.is_transfer <> (t.transfer_type IS NOT NULL)
-           OR t.is_transfer::int + t.is_mf_transaction::int + t.is_asset_transaction::int > 1)
-        ORDER BY t.transaction_id
-        """,
-        lid=lid,
-    )
-    for t in rows:
-        credit, debit = _num(t["credit"]), _num(t["debit"])
-        if not ((credit > 0 and debit == 0) or (debit > 0 and credit == 0)):
-            out.error(
-                "transaction_amount_shape",
-                "transaction",
-                t["transaction_id"],
-                "Exactly one of credit and debit must be positive; the API refuses to "
-                "edit or delete this row",
-                credit=credit,
-                debit=debit,
-            )
-        flags = []
-        if t["is_transfer"] != (t["transfer_id"] is not None):
-            flags.append("is_transfer vs transfer_id")
-        if t["is_transfer"] != (t["transfer_type"] is not None):
-            flags.append("is_transfer vs transfer_type")
-        kinds = [
-            k
-            for k in ("is_transfer", "is_mf_transaction", "is_asset_transaction")
-            if t[k]
-        ]
-        if len(kinds) > 1:
-            flags.append("more than one of " + ", ".join(kinds))
-        if flags:
-            out.error(
-                "transaction_flags_inconsistent",
-                "transaction",
-                t["transaction_id"],
-                "Transfer, MF and asset flags disagree: " + "; ".join(flags),
-                is_transfer=t["is_transfer"],
-                transfer_id=t["transfer_id"],
-                transfer_type=t["transfer_type"],
-                is_mf_transaction=t["is_mf_transaction"],
-                is_asset_transaction=t["is_asset_transaction"],
-            )
-
-
 def _check_splits(db: Session, lid: int, out: _Findings) -> int:
     """Split rows must add up to their parent.
 
@@ -350,10 +292,7 @@ def _check_splits(db: Session, lid: int, out: _Findings) -> int:
         SELECT t.transaction_id, t.credit, t.debit, t.is_split, t.is_mf_transaction,
                COUNT(s.split_id) AS n,
                COALESCE(SUM(s.credit), 0) AS s_credit,
-               COALESCE(SUM(s.debit), 0) AS s_debit,
-               COUNT(s.split_id) FILTER (
-                   WHERE s.credit < 0 OR s.debit < 0 OR (s.credit > 0 AND s.debit > 0)
-               ) AS bad_rows
+               COALESCE(SUM(s.debit), 0) AS s_debit
         FROM transactions t
         JOIN accounts a ON a.account_id = t.account_id
         LEFT JOIN transaction_splits s ON s.transaction_id = t.transaction_id
@@ -414,14 +353,6 @@ def _check_splits(db: Session, lid: int, out: _Findings) -> int:
                 "Split rows exist under a row not marked as split; reports may still "
                 "read them",
                 splits=t["n"],
-            )
-        if t["bad_rows"] > 0:
-            out.error(
-                "split_amount_shape",
-                "transaction",
-                tid,
-                "Split rows with a negative amount or both credit and debit positive",
-                bad_splits=t["bad_rows"],
             )
     return parents
 
@@ -485,22 +416,16 @@ def _check_transfers(db: Session, lid: int, out: _Findings) -> int:
                 transaction_ids=visible_ids,
             )
             continue
-        src = [leg for leg in legs if leg["transfer_type"] == "source"]
-        dst = [leg for leg in legs if leg["transfer_type"] == "destination"]
+        # The schema allows one leg of each type, so two legs are one of each
+        s, d = sorted(legs, key=lambda leg: leg["transfer_type"], reverse=True)
         ids = [leg["transaction_id"] for leg in legs]
         problems = []
-        if len(src) != 1 or len(dst) != 1:
-            problems.append("needs one source and one destination leg")
-        else:
-            s, d = src[0], dst[0]
-            if not (_num(s["debit"]) > 0 and _num(s["credit"]) == 0):
-                problems.append("source leg must be a debit")
-            if not (_num(d["credit"]) > 0 and _num(d["debit"]) == 0):
-                problems.append("destination leg must be a credit")
-            if s["account_id"] == d["account_id"]:
-                problems.append("both legs on the same account")
-        if not all(leg["is_transfer"] for leg in legs):
-            problems.append("a leg is not flagged is_transfer")
+        if _num(s["debit"]) == 0:
+            problems.append("source leg must be a debit")
+        if _num(d["credit"]) == 0:
+            problems.append("destination leg must be a credit")
+        if s["account_id"] == d["account_id"]:
+            problems.append("both legs on the same account")
         if problems:
             out.error(
                 "transfer_leg_roles",
@@ -510,7 +435,6 @@ def _check_transfers(db: Session, lid: int, out: _Findings) -> int:
                 transaction_ids=ids,
             )
             continue
-        s, d = src[0], dst[0]
         if s["ledger_id"] == d["ledger_id"]:
             fee = _num(s["fee"]) if s["is_split"] else ZERO
             expected = _num(s["debit"]) - fee
@@ -858,7 +782,7 @@ def _check_fund_counters(f, rows: list, out: _Findings) -> None:
             )
     elif units == 0 and (avg != 0 or abs(stored_invested) > Decimal("0.05")):
         problems.append("no units held but average cost or invested cash is not zero")
-    for col in ("total_units", "total_invested_cash", "external_cash_invested"):
+    for col in ("total_invested_cash", "external_cash_invested"):
         if _num(f[col]) < 0:
             problems.append(f"{col} is negative")
     if problems:
