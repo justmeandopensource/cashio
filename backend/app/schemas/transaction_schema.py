@@ -181,6 +181,16 @@ class PaginatedTransactionResponse(BaseModel):
     net_amount: JsonDecimal = Decimal("0")
 
 
+class LedgerTransaction(Transaction):
+    # Filled with include=splits. Not on Transaction: endpoints that return the
+    # ORM row would then load the splits of every answer.
+    splits: Optional[List[TransactionSplitResponse]] = None
+
+
+class LedgerTransactionsResponse(PaginatedTransactionResponse):
+    transactions: List[LedgerTransaction]  # type: ignore[assignment]
+
+
 class TransferCreate(BaseModel):
     source_account_id: int
     destination_account_id: int

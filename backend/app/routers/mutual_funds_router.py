@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.database.connection import get_db
 from app.database.idempotency import idempotent_router
 from app.dependencies import get_validated_ledger
-from app.models.model import Ledger, MutualFund
+from app.models.model import Ledger, MfTransaction, MutualFund
 from app.repositories.amc_crud import (
     create_amc as create_amc_repo,
     get_amcs_by_ledger_id,
@@ -30,6 +30,7 @@ from app.repositories.mutual_fund_crud import (
 from app.repositories.mf_transaction_crud import (
     create_mf_switch,
     create_mf_transaction,
+    get_mf_transaction_by_id,
     get_mf_transactions_by_fund_id,
     get_mf_transactions_by_ledger_id,
     update_mf_transaction,
@@ -151,39 +152,38 @@ def create_mutual_fund(
 )
 def get_mutual_funds(
     ledger_id: int,
+    with_xirr: bool = Query(
+        default=True,
+        description="false leaves xirr_percentage and holding_period_days null, which is faster",
+    ),
     ledger: Ledger = Depends(get_validated_ledger),
     db: Session = Depends(get_db),
 ):
     """Get all mutual funds for a ledger."""
     funds = get_mutual_funds_by_ledger_id(db=db, ledger_id=ledger_id)
+    if not with_xirr:
+        return funds
 
     # Calculate XIRR and holding period for each fund
     current_date = datetime.now()
+    trades: dict[int, list[dict]] = {}
+    for tx in get_mf_transactions_by_ledger_id(db=db, ledger_id=ledger_id):
+        trades.setdefault(tx.mutual_fund_id, []).append({  # type: ignore[arg-type]
+            'transaction_date': tx.transaction_date,
+            'transaction_type': tx.transaction_type,
+            'total_amount': float(tx.total_amount),  # type: ignore[arg-type]
+        })
     for fund in funds:
-        transactions = get_mf_transactions_by_fund_id(db=db, mutual_fund_id=fund.mutual_fund_id)
-        tx_data = [
-            {
-                'transaction_date': tx.transaction_date,
-                'transaction_type': tx.transaction_type,
-                'total_amount': float(tx.total_amount)
-            }
-            for tx in transactions
-        ]
-
-        # Compute holding period from earliest transaction
-        if tx_data:
-            earliest_date = min(tx['transaction_date'] for tx in tx_data)
-            holding_period_days = (current_date - earliest_date).days
-            fund.holding_period_days = holding_period_days
-
-            # Only calculate XIRR for holdings >= 365 days
-            if holding_period_days >= 365:
-                fund.xirr_percentage = calculate_xirr(tx_data, float(fund.current_value), current_date)
-            else:
-                fund.xirr_percentage = None
-        else:
-            fund.holding_period_days = None
-            fund.xirr_percentage = None
+        tx_data = trades.get(fund.mutual_fund_id)  # type: ignore[arg-type]
+        if not tx_data:
+            continue
+        earliest_date = min(tx['transaction_date'] for tx in tx_data)
+        fund.holding_period_days = (current_date - earliest_date).days  # type: ignore[attr-defined]
+        # Only calculate XIRR for holdings >= 365 days
+        if fund.holding_period_days >= 365:  # type: ignore[attr-defined]
+            fund.xirr_percentage = calculate_xirr(  # type: ignore[attr-defined]
+                tx_data, float(fund.current_value), current_date
+            )
 
     return funds
 
@@ -373,6 +373,15 @@ def switch_mutual_fund_units(
     return create_mf_switch(db=db, ledger_id=ledger_id, switch_data=switch_data)
 
 
+def _with_names(transaction: MfTransaction) -> MfTransaction:
+    """Fill the account and target fund names of the response."""
+    if transaction.account:
+        transaction.account_name = transaction.account.name
+    if transaction.target_fund:
+        transaction.target_fund_name = transaction.target_fund.name
+    return transaction
+
+
 @mutual_funds_router.get(
     "/{ledger_id}/mutual-fund/{fund_id}/transactions",
     response_model=List[mutual_funds_schema.MfTransaction],
@@ -381,24 +390,21 @@ def switch_mutual_fund_units(
 def get_fund_transactions(
     ledger_id: int,
     fund_id: int,
+    limit: int | None = Query(default=None, ge=1, description="Default: all"),
+    offset: int = Query(default=0, ge=0, description="Skip this many of the newest"),
     ledger: Ledger = Depends(get_validated_ledger),
     db: Session = Depends(get_db),
 ):
-    """Get transaction history for a specific mutual fund."""
+    """Get transaction history for a specific mutual fund, newest first."""
     # Verify the fund belongs to this ledger
     fund = get_mutual_fund_by_id(db=db, mutual_fund_id=fund_id)
     if fund is None or fund.ledger_id != ledger_id:  # type: ignore
         raise HTTPException(status_code=404, detail="Mutual fund not found")
 
     transactions = get_mf_transactions_by_fund_id(
-        db=db, mutual_fund_id=fund_id
+        db=db, mutual_fund_id=fund_id, limit=limit, offset=offset
     )
-    for t in transactions:
-        if t.account:
-            t.account_name = t.account.name
-        if t.target_fund:
-            t.target_fund_name = t.target_fund.name
-    return transactions
+    return [_with_names(t) for t in transactions]
 
 
 @mutual_funds_router.get(
@@ -415,12 +421,25 @@ def get_all_mf_transactions(
     transactions = get_mf_transactions_by_ledger_id(
         db=db, ledger_id=ledger_id
     )
-    for t in transactions:
-        if t.account:
-            t.account_name = t.account.name
-        if t.target_fund:
-            t.target_fund_name = t.target_fund.name
-    return transactions
+    return [_with_names(t) for t in transactions]
+
+
+@mutual_funds_router.get(
+    "/{ledger_id}/mf-transaction/{transaction_id}",
+    response_model=mutual_funds_schema.MfTransaction,
+    tags=["mutual-funds"],
+)
+def get_mf_transaction(
+    ledger_id: int,
+    transaction_id: int,
+    ledger: Ledger = Depends(get_validated_ledger),
+    db: Session = Depends(get_db),
+):
+    """Get one MF transaction."""
+    transaction = get_mf_transaction_by_id(db=db, mf_transaction_id=transaction_id)
+    if transaction is None or transaction.ledger_id != ledger_id:  # type: ignore
+        raise HTTPException(status_code=404, detail="MF transaction not found")
+    return _with_names(transaction)
 
 
 @mutual_funds_router.delete(
@@ -435,7 +454,6 @@ def delete_mf_transaction_endpoint(
 ):
     """Delete an MF transaction and its linked financial transaction."""
     # Verify the transaction belongs to this ledger
-    from app.repositories.mf_transaction_crud import get_mf_transaction_by_id
     transaction = get_mf_transaction_by_id(db=db, mf_transaction_id=transaction_id)
     if transaction is None or transaction.ledger_id != ledger_id:  # type: ignore
         raise HTTPException(status_code=404, detail="MF transaction not found")
@@ -458,7 +476,6 @@ def update_mf_transaction_endpoint(
 ):
     """Update an MF transaction."""
     # Verify the transaction belongs to this ledger
-    from app.repositories.mf_transaction_crud import get_mf_transaction_by_id
     transaction = get_mf_transaction_by_id(db=db, mf_transaction_id=transaction_id)
     if transaction is None or transaction.ledger_id != ledger_id:  # type: ignore
         raise HTTPException(status_code=404, detail="MF transaction not found")

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Query, status
@@ -446,7 +446,7 @@ def list_locations(
 
 @transaction_router.get(
     "/{ledger_id}/transactions",
-    response_model=transaction_schema.PaginatedTransactionResponse,
+    response_model=transaction_schema.LedgerTransactionsResponse,
     tags=["transactions"],
 )
 def get_transactions_by_ledger(
@@ -483,6 +483,9 @@ def get_transactions_by_ledger(
     location: Optional[str] = Query(
         None, description="Filter transactions by location"
     ),
+    include: List[Literal["splits"]] = Query(
+        default=[], description="splits: add the lines of split transactions"
+    ),
     ledger: Ledger = Depends(get_validated_ledger),
     db: Session = Depends(get_db),
 ):
@@ -497,6 +500,7 @@ def get_transactions_by_ledger(
         from_date=from_date,
         to_date=to_date,
         category_id=category_id,
+        include_splits="splits" in include,
         tags=tags,
         tags_match=tags_match,
         search_text=search_text,

@@ -1301,6 +1301,7 @@ def get_transactions_for_ledger_id(
     transaction_type: Optional[str] = None,
     store: Optional[str] = None,
     location: Optional[str] = None,
+    include_splits: bool = False,
 ):
     query = (
         db.query(Transaction)
@@ -1400,25 +1401,29 @@ def get_transactions_for_ledger_id(
                     splits_by_tx_raw[tx_id]["notes"] = None
             split_by_tx = splits_by_tx_raw
 
-    # Batch-fetch split category names for split transactions
+    # Batch-fetch the splits of split transactions
     split_tx_ids = [t.transaction_id for t in transactions if t.is_split]
+    splits_by_id: dict = {}
     split_categories_by_tx: dict = {}
     if split_tx_ids:
-        splits_with_categories = (
-            db.query(
-                TransactionSplit.transaction_id,
-                Category.name.label("category_name"),
-            )
+        for split, category_name in (
+            db.query(TransactionSplit, Category.name)
             .outerjoin(Category, TransactionSplit.category_id == Category.category_id)
             .filter(TransactionSplit.transaction_id.in_(split_tx_ids))
             .order_by(TransactionSplit.split_id)
-            .all()
-        )
-        for row in splits_with_categories:
-            if row.transaction_id not in split_categories_by_tx:
-                split_categories_by_tx[row.transaction_id] = []
-            if row.category_name and row.category_name not in split_categories_by_tx[row.transaction_id]:
-                split_categories_by_tx[row.transaction_id].append(row.category_name)
+        ):
+            names = split_categories_by_tx.setdefault(split.transaction_id, [])
+            if category_name and category_name not in names:
+                names.append(category_name)
+            splits_by_id.setdefault(split.transaction_id, []).append({
+                "split_id": split.split_id,
+                "transaction_id": split.transaction_id,
+                "category_id": split.category_id,
+                "category_name": category_name,
+                "credit": split.credit,
+                "debit": split.debit,
+                "notes": split.notes,
+            })
 
     # Batch-detect cross-ledger transfers and collect paired account names
     transfer_ids = [
@@ -1481,6 +1486,7 @@ def get_transactions_for_ledger_id(
             ],
             "filter_matched_split": matched_split,
             "split_category_names": split_categories_by_tx.get(transaction.transaction_id),
+            "splits": splits_by_id.get(transaction.transaction_id) if include_splits else None,
             "transfer_source_account_name": transfer_accounts.get(
                 transaction.transfer_id, {}
             ).get("source") if transaction.is_transfer else None,

@@ -122,6 +122,13 @@ backend/alembic.ini
 - It works on every route that takes an idempotency key (`IdempotentRoute.saves`). Reads and the routes listed there as not covered get 400 "This request has no dry run. Nothing was changed.". A key sent with a dry run is ignored and stays unused.
 - `DryRunMiddleware` takes the prefix off and marks the request, `IdempotentRoute` replaces the answer with `outcome`, `unit_of_work` rolls back. Late constraints are checked before the answer. Anything a write does outside the database would still happen in a dry run, so do not add such effects to a write.
 
+**List options** (`tests/test_list_options.py`), for API clients; the web UI sends none of them and its answers must not change:
+
+- `GET /ledger/{id}/transactions?include=splits` adds `splits` to each split row (a transfer's fee too), the same lines as `.../transaction/{id}/splits`. The field is on `LedgerTransaction` only: on `Transaction`, every endpoint that returns the ORM row would load its splits.
+- `GET /ledger/{id}/mutual-funds?with_xirr=false` leaves `xirr_percentage` and `holding_period_days` null and reads no fund transactions.
+- `GET /ledger/{id}/mutual-fund/{fund_id}/transactions?limit=&offset=`: newest first, then by id; everything without a limit. The answer has no total: ask for one more than you show to know if there are more.
+- `GET /ledger/{id}/mf-transaction/{id}` is one fund transaction.
+
 **Name lookup** (`GET /resolve?kind=&q=&ledger_id=`, `repositories/resolve_crud.py`): the record a person means by a name, for API clients. The web UI does not use it.
 - Kinds: `account`, `fund`, `store`, `location` (these need `ledger_id`), `category`, `tag`.
 - The first rule that finds anything decides: the id if the text is only digits (never a part of a name, so a wrong id cannot become another record); the whole name, ignoring case, spacing and punctuation; a part of the name; every word starting a word of the name or its context (owner and plan, or a category's group and type), with at least one in the name.

@@ -412,12 +412,17 @@ def create_mf_switch(
     return [switch_out, switch_in]
 
 
-def get_mf_transactions_by_fund_id(db: Session, mutual_fund_id: int) -> list[MfTransaction]:
-    """Get all MF transactions for a specific fund."""
+def get_mf_transactions_by_fund_id(
+    db: Session, mutual_fund_id: int, limit: int | None = None, offset: int = 0
+) -> list[MfTransaction]:
+    """The MF transactions of a fund, newest first; all of them without a limit."""
     return (
         db.query(MfTransaction)
         .filter(MfTransaction.mutual_fund_id == mutual_fund_id)
-        .order_by(MfTransaction.transaction_date.desc())
+        # The id keeps the pages apart when several have the same date.
+        .order_by(MfTransaction.transaction_date.desc(), MfTransaction.mf_transaction_id.desc())
+        .offset(offset)
+        .limit(limit)
         .all()
     )
 
