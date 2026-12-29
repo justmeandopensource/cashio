@@ -91,14 +91,14 @@ backend/app/
 ├── models/          # SQLAlchemy ORM entities
 ├── schemas/         # Pydantic request/response models
 ├── security/        # JWT authentication
-├── database/        # DB connection, session via get_db() dependency; unit_of_work.py, idempotency.py, audit.py; migrate.py runs the migrations
+├── database/        # DB connection, session via get_db() dependency; unit_of_work.py, idempotency.py, dry_run.py, audit.py; migrate.py runs the migrations
 └── utils/
 backend/migrations/  # Alembic: env.py, versions/NNNN_*.py, the two legacy schema signatures
 backend/alembic.ini
 ```
 
 **One transaction per request** (`database/unit_of_work.py`, `repositories/locks.py`):
-- `unit_of_work` is an app-wide dependency (`main.py`). After the endpoint has returned and its response has been built, but before the response is sent, it commits a write and rolls back a read; any exception rolls everything back. So an error answer means nothing was changed. It must keep `scope="function"`: with the default scope the commit would run after the response was sent (`test_a_failed_commit_is_never_reported_as_success` pins this).
+- `unit_of_work` is an app-wide dependency (`main.py`). After the endpoint has returned and its response has been built, but before the response is sent, it commits a write and rolls back a read or a dry run; any exception rolls everything back. So an error answer means nothing was changed. It must keep `scope="function"`: with the default scope the commit would run after the response was sent (`test_a_failed_commit_is_never_reported_as_success` pins this).
 - Repositories and routers do not commit or roll back. Use `flush_and_expire(db)` where you need ids or fresh rows, or `db.flush()`. The session has `autoflush=False`, so flush before querying for something you just wrote. To turn an `IntegrityError` into a 400, flush inside the `try`.
 - Exceptions that keep their own commit or rollback: `verify_api_token` (saves `last_used_at` before the request runs, so the token row is not locked for its duration), the integrity report's snapshot, restore and migrations. The nightly NAV job is not a request, so it commits itself in `_persist`; so must any new job. `test_only_the_listed_code_ends_a_transaction` fails on any other `commit` or `rollback` in `repositories`, `routers` or `security`.
 - A write that changes a balance, units or a quantity first locks every row it will change with `lock_counters` (and `lock_transactions`, `lock_transfer_legs`, `lock_mf_transactions` or `lock_asset_transactions` for a record it edits or deletes), before its first write and before reading any value it depends on. The helpers reload the rows. Order: mf_transactions, asset_transactions, transactions, accounts, mutual_funds, physical_assets; ascending id within a table. Going back in that order, or locking after a change, raises `RuntimeError`.
@@ -114,6 +114,13 @@ backend/alembic.ini
 - Build a router that has writes with `idempotent_router(...)`, which sets both halves: the `claim` dependency (after the login check, before any row lock) and `IdempotentRoute` (hashes the body, stores the answer). `test_which_writes_take_a_key` fails on a write that is on neither such a router nor the exceptions list.
 - Not covered, the key is ignored: `user_router`, `system_router` (login, tokens, backup, restore) and `bulk_fetch_nav` (`NOT_KEYED`; it saves nothing).
 - Expired keys are deleted by the next keyed write; there is no job. The web UI sends no keys.
+
+**Dry runs** (`database/dry_run.py`): `/dry-run` in front of a write's path, for example `POST /dry-run/ledger/1/transaction/expense`, runs the same endpoint with the same checks and then rolls it back.
+- A refusal has the real write's status and message. Otherwise the answer is always 200: `{dry_run: true, result: <the write's own answer>, accounts, mutual_funds, physical_assets}`. The three lists hold only rows with a changed figure: the id, `name`, `ledger_id`, `currency_symbol` and `{before, after}` for each figure (`_REPORTED`; `null` where the row does not exist), read from the request's own `audit_log` rows. NAV and price changes are not reported.
+- The ids of new rows in `result` are not reserved; the real write gets others.
+- It is a path and not a `?dry_run=true` parameter because a server without the feature ignores an unknown parameter and would save the write. An unknown path gives 404.
+- It works on every route that takes an idempotency key (`IdempotentRoute.saves`). Reads and the routes listed there as not covered get 400 "This request has no dry run. Nothing was changed.". A key sent with a dry run is ignored and stays unused.
+- `DryRunMiddleware` takes the prefix off and marks the request, `IdempotentRoute` replaces the answer with `outcome`, `unit_of_work` rolls back. Late constraints are checked before the answer. Anything a write does outside the database would still happen in a dry run, so do not add such effects to a write.
 
 **Audit log** (table `audit_log`, trigger function `cashio_audit` in revision `0006`, `database/audit.py`, `routers/audit_router.py`): one row for every row inserted, updated or deleted, written by the database in the same transaction as the change. So a refused or failed request leaves no entry, and nothing changes without one: bulk deletes, cascades, migrations and SQL typed by hand included. Application code never writes to it.
 - An insert keeps the whole new row in `after`, a delete the whole old row in `before`, an update only the changed columns on both sides.
@@ -280,6 +287,7 @@ The backend has a pytest suite in `backend/tests/`, run with `./run-tests` (see 
 - Schema tests live in `tests/test_migrations.py`: one linear history and the revision-file rules; models versus migrations (autogenerate diff and schema facts, both must be empty); revision `0001` rebuilding `tests/data/prod_schema_26.4.0.sql` exactly (`pg_dump -s` and schema facts); adoption of both legacy shapes with rows intact; revision `0002` (which schema facts it changes, rows untouched, NULL timestamps filled, nothing kept when it fails midway); revision `0003` (drifted averages corrected, nothing else touched); revision `0004` (adds exactly its constraints and index, refuses each kind of bad row by id); revision `0005` (one table, nothing else); revision `0006` (the audit table, function and triggers, no row changed; a dump and reload brings the log back without adding to it); refusal of other schemas and of newer revisions with nothing changed; two processes upgrading at once; no downgrade; the restore's migrate step. The two files in `tests/data/` and the two signatures in `backend/migrations/` are frozen: never regenerate them.
 
 - `test_idempotency.py` repeats every entry of `WRITES` with a key, so a new entry there is covered.
+- `test_dry_run.py` runs every entry of `WRITES` as a dry run: nothing may be saved, and the figures must be those the real write then gives.
 - `test_audit.py` runs every entry of `WRITES` and `_simple_writes` and applies the log to the rows as they were before: the result must be the rows as they are after.
 - Atomicity and concurrency: `tests/support/faults.py` plants a trigger that makes one write fail (`failing`) or wait (`gate`, which makes two requests overlap for certain), and counts commits (`commits`). A new money write needs a case in `test_atomicity.py`, an entry in `WRITES` in `test_one_commit.py`, and a double-submit test in `test_concurrency.py`. Any other new write needs an entry in `_simple_writes`.
 

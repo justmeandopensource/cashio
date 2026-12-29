@@ -10,6 +10,7 @@ true``, and writes nothing.
   Using it for another request is refused with 422.
 - Two requests with one key at the same time: the second waits for the first,
   then replays its answer, or runs if the first one failed.
+- A dry run saves nothing, so it ignores the key and leaves it unused.
 - An error answer is not stored, because nothing was changed: the same key
   can be tried again.
 
@@ -32,6 +33,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
+from app.database.dry_run import is_dry_run, outcome
 from app.database.unit_of_work import SAFE_METHODS
 from app.models.model import IdempotencyKey
 from app.schemas import user_schema
@@ -41,7 +43,8 @@ logger = structlog.get_logger()
 
 HEADER = "Idempotency-Key"
 KEY_LIFETIME = timedelta(hours=24)
-# POSTs that save nothing; they would only hold their key during slow lookups.
+# POSTs that save nothing: no key (they would only hold it during slow lookups)
+# and no dry run.
 NOT_KEYED = frozenset({"bulk_fetch_nav"})
 
 _KEYS = IdempotencyKey.__table__
@@ -131,12 +134,19 @@ def _store(claimed: _Claim, response: Response) -> None:
 
 
 class IdempotentRoute(APIRoute):
+    @property
+    def saves(self) -> bool:
+        return self.name not in NOT_KEYED and not self.methods <= SAFE_METHODS
+
     def get_route_handler(self) -> Callable[[Request], Any]:
         handler = super().get_route_handler()
-        if self.name in NOT_KEYED or self.methods <= SAFE_METHODS:
+        if not self.saves:
             return handler
 
         async def keyed(request: Request) -> Response:
+            if is_dry_run(request):
+                response = await handler(request)
+                return await run_in_threadpool(outcome, request.state.dry_run_db, response)
             if HEADER not in request.headers:
                 return await handler(request)
             target = f"{request.method} {request.url.path}?{request.url.query}\n"
