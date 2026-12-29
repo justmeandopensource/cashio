@@ -49,39 +49,18 @@ DATA_DIR = Path(__file__).resolve().parent / "data"
 PROD_SNAPSHOT = DATA_DIR / "prod_schema_26.4.0.sql"
 CREATE_ALL_SNAPSHOT = DATA_DIR / "create_all_schema_26.4.0.sql"
 
-# -- known drift ---------------------------------------------------------------
-# Where the models and the migrated schema still differ on purpose. Revision
-# 0001 reproduces production as it was; these are what revision 0002 changes
-# (increment B), after which all three sets must be empty.
-
-# D1: timestamp columns the models declare NOT NULL and the database allows NULL in.
-NULLABLE_IN_DATABASE = {
+# The timestamp columns revision 0002 makes NOT NULL.
+NOT_NULL_FROM_0002 = [
     ("accounts", "created_at"), ("accounts", "updated_at"),
     ("amcs", "created_at"), ("amcs", "updated_at"),
+    ("asset_transactions", "created_at"), ("asset_types", "created_at"),
     ("ledgers", "created_at"), ("ledgers", "updated_at"),
+    ("mf_transactions", "created_at"),
     ("mutual_funds", "created_at"), ("mutual_funds", "updated_at"),
     ("physical_assets", "created_at"), ("physical_assets", "updated_at"),
+    ("transactions", "created_at"),
     ("users", "created_at"), ("users", "updated_at"),
-    ("asset_transactions", "created_at"), ("asset_types", "created_at"),
-    ("mf_transactions", "created_at"), ("transactions", "created_at"),
-}
-# D6: an index only the models have.
-INDEX_IN_MODELS_ONLY = "idx_asset_transactions_financial_transaction_id"
-# D4: an enum type no column uses, which only the database has.
-ENUM_IN_DATABASE_ONLY = "nav_service_type"
-
-KNOWN_DRIFT_AUTOGENERATE = {
-    ("modify_nullable", table, column) for table, column in NULLABLE_IN_DATABASE
-} | {("add_index", INDEX_IN_MODELS_ONLY)}
-
-# As diff_facts(create_all from the models, head) reports them.
-KNOWN_DRIFT_FACTS = {
-    f"tables.{table}.columns.{column}.nullable: found false, expected true"
-    for table, column in NULLABLE_IN_DATABASE
-} | {
-    f"tables.asset_transactions.indexes.{INDEX_IN_MODELS_ONLY}: not expected",
-    f"enums.{ENUM_IN_DATABASE_ONLY}: missing",
-}
+]
 
 # Rows for a pre-Alembic database. Every column is named, so the same SQL
 # loads into both legacy shapes; the values exercise what adoption touches
@@ -266,7 +245,7 @@ def test_models_match_the_migrations(client):
                     found.add((kind, diff[2], diff[3]))
                 else:
                     found.add((kind, str(diff[1:])))
-    assert found == KNOWN_DRIFT_AUTOGENERATE
+    assert found == set()
 
 
 def test_a_database_built_from_the_models_has_the_head_schema(empty, head_facts):
@@ -277,8 +256,7 @@ def test_a_database_built_from_the_models_has_the_head_schema(empty, head_facts)
 
     engine = create_engine(scratch_url(empty), poolclass=NullPool)
     Base.metadata.create_all(bind=engine)
-    differences = diff_facts(facts_of(empty), head_facts, ignore_column_order=True)
-    assert set(differences) == KNOWN_DRIFT_FACTS
+    assert diff_facts(facts_of(empty), head_facts, ignore_column_order=True) == []
 
 
 # -- T4: revision 0001 is the production schema ---------------------------------------
@@ -317,7 +295,7 @@ def test_create_all_signature_is_the_frozen_create_all_schema(templates):
 
 def test_production_shaped_database_is_adopted(legacy, head_facts):
     database = legacy("prod")
-    before_rows, before_facts = rows_of(database), facts_of(database)
+    before_rows = rows_of(database)
 
     said = upgrade_database(scratch_url(database), check_only=True)
     assert said.startswith(f"legacy schema matches baseline; would stamp {BASELINE_REVISION}; ")
@@ -330,8 +308,6 @@ def test_production_shaped_database_is_adopted(legacy, head_facts):
     assert {t: len(r) for t, r in before_rows.items()} == LEGACY_ROW_COUNTS
     # Same schema as a database the migrations built from nothing, column order included.
     assert diff_facts(facts_of(database), head_facts) == []
-    if head_revision() == BASELINE_REVISION:
-        assert facts_of(database) == before_facts  # stamping changed nothing
     assert upgrade_database(scratch_url(database)).endswith("nothing to do")
 
 
@@ -369,12 +345,12 @@ def test_create_all_database_is_converged_and_adopted(legacy, head_facts):
         scratch_sql(database, "UPDATE budgets SET amount = 0")
     scratch_sql(
         database,
-        "INSERT INTO ledgers (ledger_id, user_id, name, currency_symbol) "
-        "VALUES (3, 1, 'Third', '$')",
+        "INSERT INTO ledgers (ledger_id, user_id, name, currency_symbol, created_at, updated_at) "
+        "VALUES (3, 1, 'Third', '$', now(), now())",
     )
     assert scratch_sql(
-        database, "SELECT nav_service_type, created_at FROM ledgers WHERE name = 'Third'"
-    ) == [("india", None)]
+        database, "SELECT nav_service_type FROM ledgers WHERE name = 'Third'"
+    ) == [("india",)]
     assert upgrade_database(scratch_url(database)).endswith("nothing to do")
 
 
@@ -412,6 +388,140 @@ def test_create_all_database_that_cannot_converge_is_left_alone(legacy):
         upgrade_database(scratch_url(database))
     assert revision_of(database) is None
     assert facts_of(database) == before_facts
+
+
+# -- revision 0002 -----------------------------------------------------------------------
+
+
+# One row in every table 0002 touches, on top of LEGACY_ROWS.
+ROWS_FOR_0002 = """
+INSERT INTO asset_types (asset_type_id, ledger_id, name, unit_name, unit_symbol, created_at)
+VALUES (1, 1, 'Gold', 'gram', 'g', '2026-01-03 10:00');
+INSERT INTO physical_assets (physical_asset_id, ledger_id, asset_type_id, name, total_quantity,
+                             average_cost_per_unit, latest_price_per_unit, current_value,
+                             created_at, updated_at)
+VALUES (1, 1, 1, 'Coins', 1, 5, 5, 5, '2026-01-03 10:00', '2026-01-04 10:00');
+INSERT INTO asset_transactions (asset_transaction_id, ledger_id, physical_asset_id, transaction_type,
+                                quantity, price_per_unit, total_amount, account_id,
+                                financial_transaction_id, transaction_date, created_at)
+VALUES (1, 1, 1, 'buy', 1, 5, 5, 1, 1, '2025-06-01 00:00', '2026-01-03 10:00');
+INSERT INTO mutual_funds (mutual_fund_id, ledger_id, name, amc_id, total_units, average_cost_per_unit,
+                          latest_nav, current_value, total_realized_gain, total_invested_cash,
+                          external_cash_invested, created_at, updated_at)
+VALUES (1, 2, 'Flexi', 1, 1, 5, 5, 5, 0, 5, 5, '2026-01-03 10:00', '2026-01-04 10:00');
+INSERT INTO mf_transactions (mf_transaction_id, ledger_id, mutual_fund_id, transaction_type, units,
+                             nav_per_unit, total_amount, amount_excluding_charges,
+                             transaction_date, created_at)
+VALUES (1, 2, 1, 'buy', 1, 5, 5, 5, '2025-07-01 00:00', '2026-01-03 10:00');
+"""
+TABLES_IN_0002 = sorted({table for table, _ in NOT_NULL_FROM_0002})
+
+
+def all_rows(database: str) -> dict[str, list]:
+    return {
+        table: scratch_sql(database, f"SELECT to_jsonb(t)::text FROM {table} t ORDER BY 1")
+        for table in TABLES_IN_0002
+    }
+
+
+@pytest.fixture
+def at_0001(empty):
+    """A database at revision 0001 (what 26.5.0 left behind), with rows."""
+    engine = create_engine(scratch_url(empty), poolclass=NullPool)
+    with engine.begin() as conn:
+        command.upgrade(migrate._config(conn), BASELINE_REVISION)
+    scratch_sql(empty, LEGACY_ROWS)
+    scratch_sql(empty, ROWS_FOR_0002)
+    assert all(len(rows) >= 1 for rows in all_rows(empty).values())
+    return empty
+
+
+def test_0002_changes_the_schema_and_no_row(at_0001):
+    before_rows, before_facts = all_rows(at_0001), facts_of(at_0001)
+    said = upgrade_database(scratch_url(at_0001), check_only=True)
+    assert said.startswith("at revision 0001; would upgrade to ")
+    assert "pending: 0002" in said
+    assert facts_of(at_0001) == before_facts
+
+    engine = create_engine(scratch_url(at_0001), poolclass=NullPool)
+    with engine.begin() as conn:
+        command.upgrade(migrate._config(conn), "0002")
+    assert all_rows(at_0001) == before_rows
+    assert set(diff_facts(facts_of(at_0001), before_facts)) == {
+        f"tables.{table}.columns.{column}.nullable: found false, expected true"
+        for table, column in NOT_NULL_FROM_0002
+    } | {
+        "tables.asset_transactions.indexes.idx_asset_transactions_financial_transaction_id: "
+        "not expected",
+        "enums.nav_service_type: missing",
+    }
+
+
+def test_0002_fills_missing_timestamps(at_0001):
+    """A NULL takes the row's own date where it has one; a value that is there stays."""
+    scratch_sql(
+        at_0001,
+        """
+        UPDATE accounts SET created_at = NULL;
+        UPDATE amcs SET updated_at = NULL;
+        UPDATE amcs SET created_at = '2026-01-02 03:04:05';
+        UPDATE users SET created_at = NULL, updated_at = NULL;
+        UPDATE physical_assets SET updated_at = NULL;
+        UPDATE transactions SET created_at = NULL;
+        UPDATE asset_transactions SET created_at = NULL;
+        UPDATE mf_transactions SET created_at = NULL;
+        UPDATE asset_types SET created_at = NULL;
+        """,
+    )
+    upgrade_database(scratch_url(at_0001))
+    assert revision_of(at_0001) == head_revision()
+
+    def one(sql: str) -> tuple:
+        return scratch_sql(at_0001, sql)[0]
+
+    assert one("SELECT created_at::text, updated_at::text FROM accounts") == (
+        "2026-01-01 10:00:00", "2026-01-01 10:00:00")
+    assert one("SELECT created_at::text, updated_at::timestamp::text FROM amcs") == (
+        "2026-01-02 03:04:05", "2026-01-02 03:04:05")
+    assert one("SELECT created_at::text, updated_at::text FROM physical_assets") == (
+        "2026-01-03 10:00:00", "2026-01-03 10:00:00")
+    assert one("SELECT created_at = date FROM transactions") == (True,)
+    assert one("SELECT created_at::text FROM asset_transactions") == ("2025-06-01 00:00:00",)
+    assert one("SELECT created_at::text FROM mf_transactions") == ("2025-07-01 00:00:00",)
+    # Nothing to go by: the time of the upgrade, the same for both columns.
+    assert one(
+        "SELECT created_at = updated_at, now()::timestamp - created_at < interval '5 minutes' FROM users"
+    ) == (True, True)
+    assert one("SELECT now()::timestamp - created_at < interval '5 minutes' FROM asset_types") == (True,)
+    # Untouched rows keep their two different values.
+    assert one("SELECT created_at::text, updated_at::text FROM mutual_funds") == (
+        "2026-01-03 10:00:00", "2026-01-04 10:00:00")
+
+
+@pytest.mark.parametrize("shape", ["prod", "create_all"])
+def test_legacy_database_goes_through_0002(legacy, shape, head_facts):
+    """A 26.4.0 database or backup ends NOT NULL too; one with NULLs is filled."""
+    database = legacy(shape)
+    if shape == "prod":  # create_all databases could never hold a NULL here
+        scratch_sql(database, "UPDATE transactions SET created_at = NULL")
+    upgrade_database(scratch_url(database))
+    assert scratch_sql(database, "SELECT created_at = date FROM transactions") == [(True,)]
+    assert diff_facts(facts_of(database), head_facts, ignore_column_order=True) == []
+    with pytest.raises(Exception, match="null value in column"):
+        scratch_sql(database, "UPDATE transactions SET created_at = NULL")
+
+
+def test_0002_failing_midway_changes_nothing(at_0001):
+    """The last statement fails (something uses the enum type): fills, NOT NULLs
+    and the index are rolled back with it, and the database stays at 0001."""
+    scratch_sql(at_0001, "UPDATE accounts SET created_at = NULL")
+    scratch_sql(at_0001, "CREATE TABLE extra (kind nav_service_type)")
+    before_rows, before_facts = all_rows(at_0001), facts_of(at_0001)
+    with pytest.raises(Exception, match="cannot drop type nav_service_type"):
+        upgrade_database(scratch_url(at_0001))
+    assert revision_of(at_0001) == BASELINE_REVISION
+    assert facts_of(at_0001) == before_facts
+    assert all_rows(at_0001) == before_rows
 
 
 # -- T6 and T7: refusals -------------------------------------------------------------------

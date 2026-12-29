@@ -29,7 +29,7 @@ All service management goes through the `./cashio-stack` script at the repo root
 
 # Database migrations (Alembic, with the repo's .env loaded)
 ./cashio-stack alembic current
-./cashio-stack alembic revision --autogenerate --rev-id 0002 -m "add audit log"
+./cashio-stack alembic revision --autogenerate --rev-id 0003 -m "add audit log"
 ```
 
 ### Frontend (`frontend/`)
@@ -153,7 +153,8 @@ The schema is built and changed only by Alembic revisions in `backend/migrations
     - `legacy_create_all_26.4.0.json`: a database built by 26.4.0's `create_all` (other installs of the public repo, dev databases). It is first converged to the `0001` shape by `_CONVERGE_CREATE_ALL` in `migrate.py` (defaults, nullability, comments, two CHECKs, `amcs.updated_at` to timestamptz, `ledgers.nav_service_type` from enum to varchar, one index dropped; no value is changed or lost), then stamped. Only the column order inside six tables stays different; nothing depends on it.
   - Adoption, stamp and every pending revision run in one transaction: all or nothing.
 - **`schema_facts(conn)`** reads the public schema from the PostgreSQL catalogs (tables, columns, defaults, comments, constraints, indexes, enums, sequences); `diff_facts` compares two results. The signatures above are its output, and the tests use it to compare schemas.
-- **Revision `0001` reproduces production as it was**, not a clean design: 16 nullable timestamp columns the models declare NOT NULL, no index on `asset_transactions.financial_transaction_id`, and an unused enum type `nav_service_type`. These three are the known drift between models and schema (`KNOWN_DRIFT_*` in `tests/test_migrations.py`); revision `0002` is planned to remove them. The models were corrected wherever production was right (server defaults, the two CHECKs, comments, `amcs.updated_at` timestamptz, `nav_service_type` as `String(10)`).
+- **Revision `0001` reproduces production as it was**, not a clean design: 16 nullable timestamp columns the models declare NOT NULL, no index on `asset_transactions.financial_transaction_id`, and an unused enum type `nav_service_type`. The models were corrected wherever production was right (server defaults, the two CHECKs, comments, `amcs.updated_at` timestamptz, `nav_service_type` as `String(10)`).
+- **Revision `0002` (Cashio 26.5.1) removes those three differences**, so the models and the schema now match exactly: the 16 columns are NOT NULL, the index exists, the enum type is gone. A NULL timestamp in an older database or backup is filled from the row's own date (its transaction date, or its other timestamp), otherwise with the time of the upgrade. Only `amcs.updated_at` has a server default: a hand-written INSERT must name the others.
 - **Naming convention** (`database/connection.py`): primary keys, foreign keys and unnamed unique constraints get PostgreSQL's own default names (`<table>_pkey`, `<table>_<column>_fkey`, `<table>_<column>_key`), which is what every existing database has. CHECK constraints have no convention: name each one explicitly.
 
 **Rules for schema changes**
@@ -226,7 +227,7 @@ The backend has a pytest suite in `backend/tests/`, run with `./run-tests` (see 
 - Every integrity finding code needs a planted case in `tests/test_integrity_faults.py` (`FAULTS`); a meta-test compares that table with the codes in `integrity_service.py`.
 - A change to a write path starts with a failing test.
 - No test may use the network or the scheduler, or depend on name ordering (the test cluster uses the `C` locale).
-- Schema tests live in `tests/test_migrations.py`: one linear history and the revision-file rules; models versus migrations (autogenerate diff and schema facts, each equal to its `KNOWN_DRIFT_*` set, which must shrink to empty); revision `0001` rebuilding `tests/data/prod_schema_26.4.0.sql` exactly (`pg_dump -s` and schema facts); adoption of both legacy shapes with rows intact; refusal of other schemas and of newer revisions with nothing changed; two processes upgrading at once; no downgrade; the restore's migrate step. The two files in `tests/data/` and the two signatures in `backend/migrations/` are frozen: never regenerate them.
+- Schema tests live in `tests/test_migrations.py`: one linear history and the revision-file rules; models versus migrations (autogenerate diff and schema facts, both must be empty); revision `0001` rebuilding `tests/data/prod_schema_26.4.0.sql` exactly (`pg_dump -s` and schema facts); adoption of both legacy shapes with rows intact; revision `0002` (which schema facts it changes, rows untouched, NULL timestamps filled, nothing kept when it fails midway); refusal of other schemas and of newer revisions with nothing changed; two processes upgrading at once; no downgrade; the restore's migrate step. The two files in `tests/data/` and the two signatures in `backend/migrations/` are frozen: never regenerate them.
 
 **Not covered yet:** insights, budgets, search and net-worth numbers (they need a fixed clock), the whole backup to restore round trip through the API (pg_dump, worker thread and database swap; only its validate and migrate steps are tested), atomicity (a failure between two commits of one request) and concurrent writes.
 
