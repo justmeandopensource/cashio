@@ -104,6 +104,10 @@ VITE_CASHIO_API_BASE_URL=http://cashio.test:8000
 # Optional. Allow POST /user/create once a user exists (default false).
 # The first user can always register while the users table is empty.
 # REGISTRATION_ENABLED=false
+
+# Optional. How long a write waits, in milliseconds, for a row another request is
+# changing before it is refused with 503 and nothing is saved (default 5000).
+# DB_LOCK_TIMEOUT_MS=5000
 ```
 
 **Generating a secure SECRET_KEY:**
