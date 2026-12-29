@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
+from app.database.audit import describe_request
 from app.database.connection import get_db
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -23,6 +24,8 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 def unit_of_work(request: Request, db: Session = Depends(get_db)) -> Iterator[None]:
     """Must be declared with ``scope="function"``: a yield dependency with the
     default scope finishes after the response has been sent."""
+    if request.method not in SAFE_METHODS:
+        describe_request(db, request)
     try:
         yield
     except BaseException:

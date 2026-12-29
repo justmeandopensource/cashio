@@ -164,11 +164,11 @@ _FACTS_SQL = {
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind IN ('v', 'm', 'f')
         UNION ALL
-        SELECT 'function ' || p.proname
+        SELECT 'function ' || p.proname || ' ' || md5(p.prosrc)
         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname = 'public'
         UNION ALL
-        SELECT 'trigger ' || t.tgname || ' on ' || c.relname
+        SELECT 'trigger ' || c.relname || ': ' || pg_get_triggerdef(t.oid)
         FROM pg_trigger t
         JOIN pg_class c ON c.oid = t.tgrelid
         JOIN pg_namespace n ON n.oid = c.relnamespace

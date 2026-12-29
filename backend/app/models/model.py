@@ -4,6 +4,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     UUID as SQLUUID,
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -14,10 +15,12 @@ from sqlalchemy import (
     LargeBinary,
     Numeric,
     String,
+    Text,
     UniqueConstraint,
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.connection import Base
@@ -116,6 +119,38 @@ class IdempotencyKey(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "key", name="uq_idempotency_keys_user_key"),
         Index("idx_idempotency_keys_created_at", "created_at"),
+    )
+
+
+class AuditLog(Base):
+    """One changed row. Only the ``cashio_audit`` trigger writes here (revision
+    0006; see app/database/audit.py). No foreign keys: an entry outlives the
+    rows it names. The request columns are NULL for a change made outside the
+    API."""
+
+    __tablename__ = "audit_log"
+
+    audit_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    txid: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    request_id: Mapped[UUID | None] = mapped_column(SQLUUID, nullable=True)
+    actor: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    api_token_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ledger_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    operation: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    table_name: Mapped[str] = mapped_column(String(63), nullable=False)
+    row_pk: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    action: Mapped[str] = mapped_column(Text, nullable=False)
+    before: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    after: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("action IN ('insert', 'update', 'delete')", name="audit_log_action_check"),
+        Index("idx_audit_log_request_id", "request_id"),
+        Index("idx_audit_log_row", "table_name", "row_pk"),
     )
 
 

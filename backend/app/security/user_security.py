@@ -11,6 +11,7 @@ import jwt
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from app.database.audit import identify
 from app.database.connection import get_db
 from app.models.model import APIToken, RefreshToken
 from app.repositories import user_crud
@@ -152,6 +153,7 @@ def verify_api_token(raw: str, db: Session):
     user = user_crud.get_user_by_id(db=db, user_id=db_token.user_id)
     if not user:
         return None
+    identify(db, "api_token", user.user_id, db_token.id)
     db_token.last_used_at = func.now()
     # Its own commit, unlike everything else in a request: the token row is not
     # locked while the request runs, and a refused request counts as a use.
@@ -196,6 +198,7 @@ def verify_token(token: str = Depends(oauth2_scheme), db: Session = Depends(get_
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found"
             )
+        identify(db, "web", user.user_id)
         return user
     except jwt.PyJWTError:
         raise HTTPException(

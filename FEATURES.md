@@ -110,6 +110,7 @@ Cashio is a full-stack personal finance management application supporting multi-
 - **Integrity report** (`GET /ledger/{id}/integrity`, browser login or API token; API only, no UI page): read-only check of a ledger. Recomputes account balances, mutual-fund units/invested cash/realised gain and physical-asset quantities from their transactions, and checks transfer pairs, split sums, MF and asset cash legs, links and ownership. Returns `ok`, error and warning counts by code, and each finding with its stored and expected values
 - **Rules enforced by the database:** a transaction with no amount or two amounts, a transfer with two source legs, a negative split, or a fund or asset holding below zero is refused by the database itself, whatever writes it
 - **Safe retries for API clients:** a write sent with an `Idempotency-Key` header can be sent again within 24 hours without being saved twice; the repeat gets the first answer, marked `Idempotency-Replayed: true`
+- **Audit log** (`GET /audit`, `GET /audit/{request_id}`; browser login or API token; API only, no UI page): every change is recorded by the database with its time, the login or API token that made it, and the values before and after. Filter by ledger, table or row. Password and token hashes are hidden; NAV updates are not logged. Kept forever
 - View API and system version info
 
 ---

@@ -28,6 +28,7 @@ configure_logging(
 logger = structlog.get_logger()
 
 from app.routers.account_router import account_router
+from app.routers.audit_router import audit_router
 from app.routers.budget_router import budget_router
 from app.routers.fund_flow_router import fund_flow_router
 from app.routers.category_router import category_router
@@ -157,6 +158,7 @@ app.include_router(budget_router)
 app.include_router(search_router)
 app.include_router(fund_flow_router)
 app.include_router(integrity_router)
+app.include_router(audit_router)
 app.include_router(system_router)
 
 if __name__ == "__main__":

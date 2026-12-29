@@ -29,7 +29,7 @@ All service management goes through the `./cashio-stack` script at the repo root
 
 # Database migrations (Alembic, with the repo's .env loaded)
 ./cashio-stack alembic current
-./cashio-stack alembic revision --autogenerate --rev-id NNNN -m "add audit log"
+./cashio-stack alembic revision --autogenerate --rev-id NNNN -m "add recurring payments"
 ```
 
 ### Frontend (`frontend/`)
@@ -91,7 +91,7 @@ backend/app/
 ├── models/          # SQLAlchemy ORM entities
 ├── schemas/         # Pydantic request/response models
 ├── security/        # JWT authentication
-├── database/        # DB connection, session via get_db() dependency; unit_of_work.py, idempotency.py; migrate.py runs the migrations
+├── database/        # DB connection, session via get_db() dependency; unit_of_work.py, idempotency.py, audit.py; migrate.py runs the migrations
 └── utils/
 backend/migrations/  # Alembic: env.py, versions/NNNN_*.py, the two legacy schema signatures
 backend/alembic.ini
@@ -115,7 +115,16 @@ backend/alembic.ini
 - Not covered, the key is ignored: `user_router`, `system_router` (login, tokens, backup, restore) and `bulk_fetch_nav` (`NOT_KEYED`; it saves nothing).
 - Expired keys are deleted by the next keyed write; there is no job. The web UI sends no keys.
 
-The feature domains are: `user`, `ledger`, `account`, `transaction`, `category`, `tag`, `physical_assets`, `mutual_funds`, `budget`, `insights`, `net_worth`, `fund_flow`, `search`, `integrity`, `system`. Each domain has a router and a schema module; its logic lives in a repository module, a service module, or both.
+**Audit log** (table `audit_log`, trigger function `cashio_audit` in revision `0006`, `database/audit.py`, `routers/audit_router.py`): one row for every row inserted, updated or deleted, written by the database in the same transaction as the change. So a refused or failed request leaves no entry, and nothing changes without one: bulk deletes, cascades, migrations and SQL typed by hand included. Application code never writes to it.
+- An insert keeps the whole new row in `after`, a delete the whole old row in `before`, an update only the changed columns on both sides.
+- `request_id`, `actor` (`web`, `api_token`, or `anonymous` for a sign-up), `user_id`, `api_token_id`, `ledger_id` (from the path) and `operation` (method and route) describe the request. `unit_of_work` and the login check hand them to the trigger as transaction-local settings (`cashio.request_id` and so on), for writes only. They are NULL for a change made outside the API.
+- Not audited: `refresh_tokens`, `idempotency_keys`. `users.hashed_password` and `api_tokens.token_hash` are stored as `[redacted]`. An update of only `last_used_at` on a token, or only `latest_nav`, `last_nav_update`, `current_value` and `updated_at` on a fund, leaves no entry, so NAV updates (nightly or manual) are not in the log.
+- `GET /audit` lists the caller's own requests, newest first, one entry per request with the ids it changed; filters `ledger_id`, `table`, `row_id`, `before_id`, `limit`. `GET /audit/{request_id}` gives every row with its values before and after. Login or API token. Changes made outside the API are only visible in the table itself.
+- There is no undo endpoint: putting old values back would wipe later changes to the same balance. Undo with the normal delete or edit, using the ids and values from the log.
+- Nothing is deleted from it. It grows by about 2 to 3 MB a year at five writes a day.
+- A new table needs its trigger in the revision that adds it, and a new column that holds a secret must be in the trigger's second argument (drop and create the trigger). `test_every_table_is_audited_or_listed_here` fails otherwise. A revision that changes the function carries its own full copy.
+
+The feature domains are: `user`, `ledger`, `account`, `transaction`, `category`, `tag`, `physical_assets`, `mutual_funds`, `budget`, `insights`, `net_worth`, `fund_flow`, `search`, `integrity`, `audit`, `system`. Each domain has a router and a schema module; its logic lives in a repository module, a service module, or both.
 
 **Transfers with a fee** (`repositories/transaction_crud.py`):
 - Storage: the source leg has `debit = amount + fee` and `is_split = true`, with two splits: "Transfer amount" (no category) and "Transfer fee" (the fee's expense category). The destination leg is credited the amount (same ledger) or `destination_amount` (cross-ledger).
@@ -180,7 +189,7 @@ The schema is built and changed only by Alembic revisions in `backend/migrations
     - `legacy_baseline.json`: the production schema at 26.4.0. Revision `0001` builds exactly this, so the database is stamped `0001` without running anything.
     - `legacy_create_all_26.4.0.json`: a database built by 26.4.0's `create_all` (other installs of the public repo, dev databases). It is first converged to the `0001` shape by `_CONVERGE_CREATE_ALL` in `migrate.py` (defaults, nullability, comments, two CHECKs, `amcs.updated_at` to timestamptz, `ledgers.nav_service_type` from enum to varchar, one index dropped; no value is changed or lost), then stamped. Only the column order inside six tables stays different; nothing depends on it.
   - Adoption, stamp and every pending revision run in one transaction: all or nothing.
-- **`schema_facts(conn)`** reads the public schema from the PostgreSQL catalogs (tables, columns, defaults, comments, constraints, indexes, enums, sequences); `diff_facts` compares two results. The signatures above are its output, and the tests use it to compare schemas.
+- **`schema_facts(conn)`** reads the public schema from the PostgreSQL catalogs (tables, columns, defaults, comments, constraints, indexes, enums, sequences, functions, triggers); `diff_facts` compares two results. The signatures above are its output, and the tests use it to compare schemas.
 - **Revision `0001` reproduces production as it was**, not a clean design: 16 nullable timestamp columns the models declare NOT NULL, no index on `asset_transactions.financial_transaction_id`, and an unused enum type `nav_service_type`. The models were corrected wherever production was right (server defaults, the two CHECKs, comments, `amcs.updated_at` timestamptz, `nav_service_type` as `String(10)`).
 - **Revision `0002` (Cashio 26.5.1) removes those three differences**, so the models and the schema now match exactly: the 16 columns are NOT NULL, the index exists, the enum type is gone. A NULL timestamp in an older database or backup is filled from the row's own date (its transaction date, or its other timestamp), otherwise with the time of the upgrade. Only `amcs.updated_at` has a server default: a hand-written INSERT must name the others.
 - **Revision `0003` (Cashio 26.5.3) changes data only**: it sets `average_cost_per_unit` to `total_invested_cash / total_units` on funds that hold units and have invested cash, because older versions let it drift. No other column changes, and the schema is the same as at `0002`.
@@ -189,12 +198,13 @@ The schema is built and changed only by Alembic revisions in `backend/migrations
   - These are a safety net: a write must still refuse bad input itself with a clear 400, because a violation that reaches the database is only a generic 409.
   - Two shapes are allowed on purpose: a split of 0/0 (0.004 is accepted and rounds to nothing), and a negative `total_invested_cash` (an integrity error, not a constraint).
 - **Revision `0005` (Cashio 26.8.0) adds one table**, `idempotency_keys`.
+- **Revision `0006` (Cashio 26.9.0) adds the audit log**: the table `audit_log`, the function `cashio_audit` and a trigger of that name on 16 tables. The function and triggers exist only in the migrations, not in the models.
 - **Naming convention** (`database/connection.py`): primary keys, foreign keys and unnamed unique constraints get PostgreSQL's own default names (`<table>_pkey`, `<table>_<column>_fkey`, `<table>_<column>_key`), which is what every existing database has. CHECK constraints have no convention: name each one explicitly.
 
 **Rules for schema changes**
 - Every change to `models/model.py` ships with a revision in the same commit. `./run-tests tests/test_migrations.py` fails otherwise (`test_models_match_the_migrations`, `test_a_database_built_from_the_models_has_the_head_schema`).
 - Create it with `./cashio-stack alembic revision --autogenerate --rev-id NNNN -m "..."` against an upgraded database, then review it. Revision ids are sequential (`0001`, `0002`, ...), one linear history. Autogenerate does not see CHECK constraints, enum labels, unused types or renames; write those by hand.
-- A CHECK in the models must be written the way PostgreSQL stores it (see `ledgers_nav_service_type_check`), or the models-versus-migrations test reports a difference.
+- A CHECK in the models must be written the way PostgreSQL stores it (see `ledgers_nav_service_type_check`), or the models-versus-migrations test reports a difference. `IN (...)` on a varchar column also changes its stored text after a dump and reload; use a `Text` column for it.
 - Revisions do not import from `app`, and a released revision is never edited.
 - No downgrades: `downgrade()` raises. Roll back with a backup restore, or fix forward.
 - Keep revisions additive where possible, so the previous release still runs on the new schema. After a release that adds a revision, rolling back the image alone is refused by the old code; restore the pre-deploy backup instead.
@@ -245,11 +255,11 @@ The backend has a pytest suite in `backend/tests/`, run with `./run-tests` (see 
 - `TEST_DATABASE_URL=postgresql://user:pw@127.0.0.1:port/cashio_test...` uses an existing database instead (CI service container, or a disposable container on another port; never the compose `db`). Its `public` schema is dropped and recreated at the start.
 - The suite refuses to start unless the database name starts with `cashio_test` and the host is loopback (`CASHIO_TEST_ALLOW_REMOTE_DB=1` lifts the host rule). `tests/support/env.py` puts the test settings into the environment before `app` is imported, and environment variables win over `.env`, so the real database cannot be reached.
 - The schema is built in one place, `tests/support/db.py:create_schema`, by `upgrade_database()`: the same code path the app runs before it serves. So the tests run on the migrated schema (production's shape), not on what the models alone would create.
-- `tests/test_migrations.py` works on scratch databases next to the suite's own (`tests.support.db.scratch_database`, names starting with `cashio_test_scratch_`), so the test user must be allowed to create databases (true for the suite's own cluster and for a `postgres` container's default user).
+- `tests/test_migrations.py` works on scratch databases next to the suite's own (`tests.support.db.scratch_database`, names starting with `cashio_test_scratch_`), so the test user must be allowed to create databases (true for the suite's own cluster and for a `postgres` container's default user). It must also be a superuser, or be granted `SET ON PARAMETER session_replication_role`.
 
 **Switched off in tests** (`tests/conftest.py`, the `client` fixture): the scheduler (`SCHEDULER_ENABLED=false`), the NAV fetchers (they raise, so no test can reach the network), the login rate limit (one test in `test_auth.py` turns it on), and bcrypt cost (4 rounds). `BACKUP_DIR` is a temp dir.
 
-**Isolation.** Before every test `Db.reset()` empties every model table and restarts the id sequences, in one statement. Rolling a test back is not possible because every request commits its own transaction. A module marked `@pytest.mark.shared_db` (only `test_golden_scenario.py`) builds its data once and only reads. The `world` fixtures (`world`, `world2`, `mf_world`, `asset_world`, `bob_world`, `full_world`) are built through the API the first time and replayed from a copy of those rows afterwards (`tests/support/replay.py`); `CASHIO_TEST_NO_REPLAY=1` turns the replay off and must give the same results.
+**Isolation.** Before every test `Db.reset()` empties every model table and restarts the id sequences, in one statement, with triggers off (`session_replication_role = replica`) so that the audit log stays empty. Rolling a test back is not possible because every request commits its own transaction. A module marked `@pytest.mark.shared_db` (only `test_golden_scenario.py`) builds its data once and only reads. The `world` fixtures (`world`, `world2`, `mf_world`, `asset_world`, `bob_world`, `full_world`) are built through the API the first time and replayed from a copy of those rows afterwards (`tests/support/replay.py`); `CASHIO_TEST_NO_REPLAY=1` turns the replay off and must give the same results.
 
 **Rules for tests**
 - Change data only through the HTTP API, using `tests/support/factories.py`. SQL (the `db` fixture) is for reading results back and for planting legacy or faulty rows the API no longer lets anyone create.
@@ -261,9 +271,10 @@ The backend has a pytest suite in `backend/tests/`, run with `./run-tests` (see 
 - Every integrity finding code needs a planted case in `tests/test_integrity_faults.py` (`FAULTS`); a meta-test compares that table with the codes in `integrity_service.py`.
 - A change to a write path starts with a failing test.
 - No test may use the network or the scheduler, or depend on name ordering (the test cluster uses the `C` locale).
-- Schema tests live in `tests/test_migrations.py`: one linear history and the revision-file rules; models versus migrations (autogenerate diff and schema facts, both must be empty); revision `0001` rebuilding `tests/data/prod_schema_26.4.0.sql` exactly (`pg_dump -s` and schema facts); adoption of both legacy shapes with rows intact; revision `0002` (which schema facts it changes, rows untouched, NULL timestamps filled, nothing kept when it fails midway); revision `0003` (drifted averages corrected, nothing else touched); revision `0004` (adds exactly its constraints and index, refuses each kind of bad row by id); revision `0005` (one table, nothing else); refusal of other schemas and of newer revisions with nothing changed; two processes upgrading at once; no downgrade; the restore's migrate step. The two files in `tests/data/` and the two signatures in `backend/migrations/` are frozen: never regenerate them.
+- Schema tests live in `tests/test_migrations.py`: one linear history and the revision-file rules; models versus migrations (autogenerate diff and schema facts, both must be empty); revision `0001` rebuilding `tests/data/prod_schema_26.4.0.sql` exactly (`pg_dump -s` and schema facts); adoption of both legacy shapes with rows intact; revision `0002` (which schema facts it changes, rows untouched, NULL timestamps filled, nothing kept when it fails midway); revision `0003` (drifted averages corrected, nothing else touched); revision `0004` (adds exactly its constraints and index, refuses each kind of bad row by id); revision `0005` (one table, nothing else); revision `0006` (the audit table, function and triggers, no row changed; a dump and reload brings the log back without adding to it); refusal of other schemas and of newer revisions with nothing changed; two processes upgrading at once; no downgrade; the restore's migrate step. The two files in `tests/data/` and the two signatures in `backend/migrations/` are frozen: never regenerate them.
 
 - `test_idempotency.py` repeats every entry of `WRITES` with a key, so a new entry there is covered.
+- `test_audit.py` runs every entry of `WRITES` and `_simple_writes` and applies the log to the rows as they were before: the result must be the rows as they are after.
 - Atomicity and concurrency: `tests/support/faults.py` plants a trigger that makes one write fail (`failing`) or wait (`gate`, which makes two requests overlap for certain), and counts commits (`commits`). A new money write needs a case in `test_atomicity.py`, an entry in `WRITES` in `test_one_commit.py`, and a double-submit test in `test_concurrency.py`. Any other new write needs an entry in `_simple_writes`.
 
 **Not covered yet:** insights, budgets, search and net-worth numbers (they need a fixed clock), the whole backup to restore round trip through the API (pg_dump, worker thread and database swap; only its validate and migrate steps are tested).

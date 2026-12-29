@@ -166,7 +166,7 @@ def test_a_key_needs_a_login_and_belongs_to_one_user(full_world, db):
 def test_which_writes_take_a_key(client):
     """A new write must be put on an ``idempotent_router`` or listed here."""
     from app.database.idempotency import NOT_KEYED, IdempotentRoute, claim
-    from app.routers import (account_router, budget_router, category_router, fund_flow_router,
+    from app.routers import (account_router, audit_router, budget_router, category_router, fund_flow_router,
                              insights_router, integrity_router, ledger_router, mutual_funds_router,
                              net_worth_router, physical_assets_router, search_router, system_router,
                              tag_router, transaction_router, user_router)

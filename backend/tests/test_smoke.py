@@ -24,7 +24,7 @@ def test_all_model_tables_exist(db):
         "users", "refresh_tokens", "api_tokens", "idempotency_keys", "ledgers", "accounts", "categories",
         "transactions", "transaction_splits", "tags", "transaction_tags", "asset_types",
         "physical_assets", "asset_transactions", "amcs", "mutual_funds", "budgets",
-        "mf_transactions",
+        "mf_transactions", "audit_log",
     }
     assert set(table_names()) == expected
     in_db = {

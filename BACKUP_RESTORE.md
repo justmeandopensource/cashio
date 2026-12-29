@@ -63,6 +63,8 @@ docker compose start backend
 
 Idempotency keys are restored with the rest of the data. A write made after the backup was taken is gone, and so is its key: a client that sends that request again saves it again.
 
+The audit log is restored too, as it was when the backup was taken, and the restore itself adds nothing to it. The entries made since then are in the pre-restore backup and in `<db>_old_<timestamp>`. A backup from before 26.9.0 has no log; it starts empty.
+
 The pre-restore backups are ordinary backup files; delete them from the list when no longer needed.
 
 ## CLI Usage

@@ -256,7 +256,10 @@ def test_a_database_built_from_the_models_has_the_head_schema(empty, head_facts)
 
     engine = create_engine(scratch_url(empty), poolclass=NullPool)
     Base.metadata.create_all(bind=engine)
-    assert diff_facts(facts_of(empty), head_facts, ignore_column_order=True) == []
+    # The audit function and its triggers exist only in the migrations.
+    assert facts_of(empty)["other"] == []
+    expected = {**head_facts, "other": []}
+    assert diff_facts(facts_of(empty), expected, ignore_column_order=True) == []
 
 
 # -- T4: revision 0001 is the production schema ---------------------------------------
@@ -630,6 +633,50 @@ def test_0005_adds_one_table_and_nothing_else(at_0003):
     }
 
 
+# -- revision 0006 -----------------------------------------------------------------------
+
+
+def test_0006_adds_the_audit_log_and_changes_no_row(at_0003):
+    engine = create_engine(scratch_url(at_0003), poolclass=NullPool)
+    with engine.begin() as conn:
+        command.upgrade(migrate._config(conn), "0005")
+    before_rows, before = rows_of(at_0003), facts_of(at_0003)
+    with engine.begin() as conn:
+        command.upgrade(migrate._config(conn), "0006")
+    assert rows_of(at_0003) == before_rows
+    after = facts_of(at_0003)
+    assert [d.split(": found")[0] for d in diff_facts(after, before)] == [
+        "other", "sequences.audit_log_audit_id_seq: not expected", "tables.audit_log: not expected"]
+    assert [o.split()[0] for o in after["other"]] == ["function"] + ["trigger"] * 16
+    assert scratch_sql(at_0003, "SELECT count(*) FROM audit_log") == [(0,)]
+
+
+def test_loading_a_dump_does_not_write_to_the_audit_log(at_0001):
+    """pg_dump creates triggers after it has loaded the rows, so a restore
+    brings the log back as it was."""
+    upgrade_database(scratch_url(at_0001))
+    scratch_sql(at_0001, "UPDATE accounts SET notes = 'x'")
+    log = scratch_sql(at_0001, "SELECT to_jsonb(a)::text FROM audit_log a")
+    assert len(log) == 1
+    if pg_dump_schema(at_0001) is None:
+        pytest.skip("no usable pg_dump")
+    try:
+        binaries = pg.find_bin_dir()
+    except pg.PostgresNotFound:
+        pytest.skip("no PostgreSQL programs")
+    login = ["-h", ENV.host, "-p", str(ENV.port), "-U", ENV.user]
+    env = {**os.environ, "PGPASSWORD": ENV.password}
+    sql = subprocess.run([str(binaries / "pg_dump"), "--no-owner", *login, "-d", at_0001],
+                         capture_output=True, env=env, check=True, timeout=60).stdout
+    with scratch_database("reloaded") as copy:
+        subprocess.run([str(binaries / "psql"), "-q", "-v", "ON_ERROR_STOP=1", *login, "-d", copy],
+                       input=sql, capture_output=True, env=env, check=True, timeout=60)
+        assert scratch_sql(copy, "SELECT to_jsonb(a)::text FROM audit_log a") == log
+        assert diff_facts(facts_of(copy), facts_of(at_0001)) == []
+        scratch_sql(copy, "UPDATE accounts SET notes = 'y'")  # and it goes on logging
+        assert scratch_sql(copy, "SELECT count(*) FROM audit_log") == [(2,)]
+
+
 # -- T6 and T7: refusals -------------------------------------------------------------------
 
 
@@ -738,7 +785,7 @@ def test_downgrade_is_refused_and_changes_nothing(empty):
             command.downgrade(migrate._config(conn), "base")
         conn.rollback()
     assert revision_of(empty) == head_revision()
-    assert facts_of(empty) == before and len(before["tables"]) == 18
+    assert facts_of(empty) == before and len(before["tables"]) == 19
 
 
 # -- T10: the restore's migrate step -------------------------------------------------------------

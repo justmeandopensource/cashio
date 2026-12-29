@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Callable
 
-from tests.support.db import Db, shared_db, table_names
+from tests.support.db import Db, shared_db, table_names, untriggered
 
 DISABLED = os.environ.get("CASHIO_TEST_NO_REPLAY") == "1"
 SCHEMA_PREFIX = "cashio_replay_"
@@ -145,7 +145,7 @@ def step(name: str, build: Callable[[], SimpleNamespace], target: SimpleNamespac
     elif saved.restore_sql is None:
         result = build()
     else:
-        db.execute(saved.restore_sql)
+        db.execute(untriggered(saved.restore_sql))
         if target is None:
             result = SimpleNamespace(**saved.attrs)
         else:

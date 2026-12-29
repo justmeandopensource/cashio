@@ -216,7 +216,7 @@ Cashio 26.6.2 and later cannot write such rows, so they come from an older versi
 The backend has an automated test suite. It starts its own throwaway PostgreSQL 18 server in a temporary directory, so it needs the PostgreSQL server programs (`initdb`, `pg_ctl`) but not Docker, and it never reads or writes the database configured in `.env`.
 
 ```bash
-./run-tests                           # everything, about half a minute
+./run-tests                           # everything, about two minutes
 ./run-tests tests/test_transfers.py   # one file
 ./run-tests -k "fee and put"          # tests whose name matches
 ```

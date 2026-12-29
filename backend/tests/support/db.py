@@ -89,6 +89,14 @@ def scratch_sql(database: str, sql: str, **params):
         return cur.fetchall() if cur.description else []
 
 
+def untriggered(sql: str) -> str:
+    """The statement with triggers off, so that emptying or refilling the
+    tables does not write to the audit log. Foreign keys are triggers too, so
+    the statement must leave them valid. Needs a superuser, or a role with
+    ``GRANT SET ON PARAMETER session_replication_role``."""
+    return f"BEGIN; SET LOCAL session_replication_role = replica; {sql}; COMMIT"
+
+
 def table_names() -> list[str]:
     from app.database.connection import Base
 
@@ -152,7 +160,7 @@ class Db:
         does what ``TRUNCATE ... RESTART IDENTITY CASCADE`` does, in under a
         millisecond instead of about 13 (TRUNCATE gives each of the 17 tables
         and their indexes a new file every time). Only tables from the models
-        are named, so a future ``alembic_version`` table is left alone.
+        are named, so ``alembic_version`` is left alone.
         """
         if not self._checked:
             # Second line of defence: ask the server which database this is.
@@ -164,7 +172,7 @@ class Db:
         restarts = ", ".join(
             f"setval('public.\"{name}\"', 1, false)" for name in self._sequences()
         )
-        self.execute(f"WITH {deletes} SELECT {restarts}")
+        self.execute(untriggered(f"WITH {deletes} SELECT {restarts}"))
 
     def sequence_state(self) -> dict[str, int | None]:
         """Last value handed out by each id sequence (None: not used yet)."""
