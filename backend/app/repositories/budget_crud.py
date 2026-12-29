@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.database.unit_of_work import flush_and_expire
 from app.models.model import Budget, Category
 from app.schemas.budget_schema import BudgetCreate, BudgetUpdate
 
@@ -135,14 +136,12 @@ def create_budget(db: Session, ledger_id: int, user_id: int, data: BudgetCreate)
     )
     db.add(budget)
     try:
-        db.commit()
+        flush_and_expire(db)
     except IntegrityError:
-        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="A budget already exists for this category and period",
         )
-    db.refresh(budget)
 
     actual_spend = _compute_actual_spend(db, ledger_id, budget.category_id, data.period)
     return {
@@ -170,8 +169,7 @@ def update_budget(db: Session, ledger_id: int, user_id: int, budget_id: int, dat
 
     budget.amount = data.amount
     budget.updated_at = datetime.now(timezone.utc)
-    db.commit()
-    db.refresh(budget)
+    flush_and_expire(db)
 
     actual_spend = _compute_actual_spend(db, ledger_id, budget.category_id, budget.period)
     return {
@@ -197,4 +195,4 @@ def delete_budget(db: Session, ledger_id: int, user_id: int, budget_id: int) -> 
     if not budget:
         raise HTTPException(status_code=404, detail="Budget not found")
     db.delete(budget)
-    db.commit()
+    db.flush()

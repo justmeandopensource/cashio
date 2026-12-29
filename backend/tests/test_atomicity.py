@@ -144,6 +144,32 @@ def test_asset_delete_fails(asset_world, db):
     _refused(db, lambda: w.api.delete(path, expect=409), "accounts", "UPDATE")
 
 
+# -- simple records and logins ------------------------------------------------------
+
+
+def test_ledger_create_fails_with_the_default_ledger(client, db):
+    api = f.create_user(client, "alice")
+    _refused(db, lambda: f.ledger(api, "UK", expect=409), "users", "UPDATE")
+    # The next attempt is not "already exists", and does set the default.
+    ledger_id = f.ledger(api, "UK")["ledger_id"]
+    assert db.scalar("SELECT default_ledger_id FROM users") == ledger_id
+
+
+def test_password_change_fails_when_sessions_cannot_be_revoked(world, client, db):
+    login = {"username": "alice", "password": f.PASSWORD}
+    assert client.post("/user/login", data=login).status_code == 200
+    body = {"current_password": f.PASSWORD, "new_password": "a-new-passphrase"}
+    _refused(db, lambda: world.api.put("/user/change-password", body, expect=409),
+             "refresh_tokens", "DELETE")
+
+
+def test_a_refused_duplicate_leaves_nothing_behind(mf_world, db):
+    """The unique constraint fails at the flush, inside the request's transaction."""
+    w = mf_world
+    with db.unchanged():
+        f.amc(w.api, w.uk, "Vanguard", expect=400)
+
+
 # -- when the commit happens --------------------------------------------------------
 
 

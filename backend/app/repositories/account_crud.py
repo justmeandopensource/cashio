@@ -39,8 +39,7 @@ def create_account(db: Session, ledger_id: int, account: AccountCreate):
     )
 
     db.add(db_account)
-    db.commit()
-    db.refresh(db_account)
+    flush_and_expire(db)
     return db_account
 
 

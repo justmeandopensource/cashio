@@ -4,6 +4,7 @@ from typing import List, Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.database.unit_of_work import flush_and_expire
 from app.models.model import AssetType
 from app.schemas.physical_assets_schema import AssetTypeCreate, AssetTypeUpdate
 
@@ -33,8 +34,7 @@ def create_asset_type(db: Session, ledger_id: int, asset_type: AssetTypeCreate) 
     )
 
     db.add(db_asset_type)
-    db.commit()
-    db.refresh(db_asset_type)
+    flush_and_expire(db)
     return db_asset_type
 
 
@@ -86,8 +86,7 @@ def update_asset_type(db: Session, asset_type_id: int, asset_type_update: AssetT
     if asset_type_update.description is not None:
         db_asset_type.description = asset_type_update.description
 
-    db.commit()
-    db.refresh(db_asset_type)
+    flush_and_expire(db)
     return db_asset_type
 
 
@@ -109,5 +108,5 @@ def delete_asset_type(db: Session, asset_type_id: int) -> bool:
         )
 
     db.delete(db_asset_type)
-    db.commit()
+    db.flush()
     return True

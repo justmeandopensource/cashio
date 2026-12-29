@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from fastapi import HTTPException, status
 
+from app.database.unit_of_work import flush_and_expire
 from app.models.model import Amc
 from app.schemas import mutual_funds_schema
 
@@ -16,11 +17,9 @@ def create_amc(db: Session, ledger_id: int, amc: mutual_funds_schema.AmcCreate) 
             notes=amc.notes,
         )
         db.add(db_amc)
-        db.commit()
-        db.refresh(db_amc)
+        flush_and_expire(db)
         return db_amc
     except IntegrityError:
-        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"AMC with name '{amc.name}' already exists in this ledger",
@@ -55,11 +54,9 @@ def update_amc(
         for field, value in update_data.items():
             setattr(db_amc, field, value)
         db_amc.updated_at = datetime.now(timezone.utc)
-        db.commit()
-        db.refresh(db_amc)
+        flush_and_expire(db)
         return db_amc
     except IntegrityError:
-        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"AMC with name '{amc_update.name}' already exists in this ledger",
@@ -82,4 +79,4 @@ def delete_amc(db: Session, amc_id: int) -> None:
         )
 
     db.delete(db_amc)
-    db.commit()
+    db.flush()

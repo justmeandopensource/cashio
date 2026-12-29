@@ -1,8 +1,9 @@
-"""Every request that moves money is one database transaction."""
+"""Every request that writes is one database transaction."""
 
+import ast
 import asyncio
 from decimal import Decimal
-
+from pathlib import Path
 
 from tests.support import factories as f
 from tests.support.faults import commits
@@ -76,6 +77,86 @@ def test_every_money_write_commits_once(full_world, db):
             call(w, w.api)
         counts[name] = len(seen)
     assert counts == {name: 1 for name in WRITES}
+
+
+def _simple_writes(w, client):
+    """Creates, edits and deletes one of each simple record, in order."""
+    api, path = w.api, _paths(w)
+    made = {}
+
+    def keep(name, key, row):
+        made[name] = row[key]
+
+    budget = {"category_id": w.groceries, "period": "monthly", "amount": 100}
+    login = {"username": "alice", "password": f.PASSWORD}
+    yield "user create", lambda: client.post("/user/create", json={
+        "full_name": "Carol", "username": "carol", "email": "carol@example.test",
+        "password": f.PASSWORD}).raise_for_status()
+    yield "login", lambda: made.update(client.post("/user/login", data=login).json())
+    yield "refresh", lambda: made.update(
+        client.post("/user/refresh", json={"refresh_token": made["refresh_token"]}).json())
+    yield "logout", lambda: client.post(
+        "/user/logout", json={"refresh_token": made["refresh_token"]})
+    yield "profile", lambda: api.put("/user/me", {"full_name": "Alice B"})
+    yield "ledger create", lambda: keep("ledger", "ledger_id", f.ledger(api, "Third"))
+    yield "ledger update", lambda: api.put(f"/ledger/{made['ledger']}/update", {"notes": "n"})
+    yield "default ledger", lambda: api.put("/user/default-ledger", {"ledger_id": made["ledger"]})
+    yield "account create", lambda: f.account(api, w.uk, "Extra")
+    yield "category create", lambda: f.category(api, "Extra", "expense")
+    yield "budget create", lambda: keep(
+        "budget", "budget_id", api.post(f"{path}/budgets", budget, expect=None))
+    yield "budget update", lambda: api.put(f"{path}/budgets/{made['budget']}", {"amount": 5})
+    yield "budget delete", lambda: api.delete(f"{path}/budgets/{made['budget']}", expect=None)
+    yield "amc create", lambda: keep("amc", "amc_id", f.amc(api, w.uk, "Extra"))
+    yield "amc update", lambda: api.put(f"{path}/amc/{made['amc']}", {"notes": "n"})
+    yield "amc delete", lambda: api.delete(f"{path}/amc/{made['amc']}")
+    yield "fund create", lambda: keep("fund", "mutual_fund_id", f.fund(api, w.uk, w.amc, "Extra"))
+    yield "fund update", lambda: api.put(f"{path}/mutual-fund/{made['fund']}", {"notes": "n"})
+    yield "type create", lambda: keep("type", "asset_type_id", f.asset_type(api, w.uk, "Silver"))
+    yield "type update", lambda: api.put(f"{path}/asset-type/{made['type']}", {"description": "d"})
+    yield "type delete", lambda: api.delete(f"{path}/asset-type/{made['type']}")
+    yield "asset create", lambda: keep(
+        "asset", "physical_asset_id", f.asset(api, w.uk, w.gold_type, "Extra"))
+    yield "asset update", lambda: api.put(f"{path}/physical-asset/{made['asset']}", {"notes": "n"})
+    yield "api token create", lambda: keep(
+        "token", "id", api.post("/user/api-tokens", {"name": "t"}))
+    yield "api token revoke", lambda: api.delete(f"/user/api-tokens/{made['token']}")
+    yield "password", lambda: api.put(
+        "/user/change-password", {"current_password": f.PASSWORD, "new_password": "a-new-passphrase"})
+
+
+def test_every_simple_write_commits_once(full_world, client, monkeypatch):
+    from app.repositories.settings import settings
+
+    monkeypatch.setattr(settings, "REGISTRATION_ENABLED", True)
+    counts = {}
+    for name, call in _simple_writes(full_world, client):
+        with commits() as seen:
+            call()
+        counts[name] = len(seen)
+    assert counts == {name: 1 for name in counts}
+
+
+# Code that may end a transaction itself, and why.
+_OWN_COMMIT = {
+    ("app/security/user_security.py", "verify_api_token"),  # last_used_at, before the request runs
+    ("app/routers/system_router.py", "_swap_databases"),  # restore: psycopg2, not the session
+}
+
+
+def test_only_the_listed_code_ends_a_transaction():
+    """unit_of_work does it for everyone else (see CLAUDE.md)."""
+    root = Path(__file__).resolve().parents[1]
+    found = set()
+    for folder in ("app/repositories", "app/routers", "app/security"):
+        for file in sorted((root / folder).rglob("*.py")):
+            for function in ast.walk(ast.parse(file.read_text())):
+                if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
+                    isinstance(node, ast.Attribute) and node.attr in ("commit", "rollback")
+                    for node in ast.walk(function)
+                ):
+                    found.add((str(file.relative_to(root)), function.name))
+    assert found == _OWN_COMMIT
 
 
 def test_an_api_key_adds_one_commit_for_its_last_used_time(full_world, db):

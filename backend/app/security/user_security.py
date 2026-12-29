@@ -66,7 +66,7 @@ def create_refresh_token(user_id: int, db: Session) -> str:
         expires_at=expires_at,
     )
     db.add(db_token)
-    db.commit()
+    db.flush()
     return token
 
 
@@ -103,12 +103,12 @@ def rotate_refresh_token(old_token: RefreshToken, db: Session) -> str:
 def revoke_refresh_token(token: str, db: Session) -> None:
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     db.query(RefreshToken).filter(RefreshToken.token_hash == token_hash).delete()
-    db.commit()
+    db.flush()
 
 
 def revoke_all_refresh_tokens(user_id: int, db: Session) -> None:
     db.query(RefreshToken).filter(RefreshToken.user_id == user_id).delete()
-    db.commit()
+    db.flush()
 
 
 def create_api_token(
@@ -127,7 +127,7 @@ def create_api_token(
         expires_at=expires_at,
     )
     db.add(db_token)
-    db.commit()
+    db.flush()
     db.refresh(db_token)
     return raw, db_token
 
@@ -153,6 +153,8 @@ def verify_api_token(raw: str, db: Session):
     if not user:
         return None
     db_token.last_used_at = func.now()
+    # Its own commit, unlike everything else in a request: the token row is not
+    # locked while the request runs, and a refused request counts as a use.
     db.commit()
     return user
 
@@ -175,7 +177,7 @@ def revoke_api_token(token_id: int, user_id: int, db: Session) -> bool:
     if not db_token:
         return False
     db_token.revoked = True
-    db.commit()
+    db.flush()
     return True
 
 

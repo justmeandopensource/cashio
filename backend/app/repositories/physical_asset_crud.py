@@ -53,8 +53,7 @@ def create_physical_asset(db: Session, ledger_id: int, asset: PhysicalAssetCreat
     )
 
     db.add(db_asset)
-    db.commit()
-    db.refresh(db_asset)
+    flush_and_expire(db)
     return db_asset
 
 
@@ -128,8 +127,7 @@ def update_physical_asset(db: Session, physical_asset_id: int, asset_update: Phy
 
     db_asset.updated_at = datetime.now(timezone.utc)  # type: ignore
 
-    db.commit()
-    db.refresh(db_asset)
+    flush_and_expire(db)
     return db_asset
 
 

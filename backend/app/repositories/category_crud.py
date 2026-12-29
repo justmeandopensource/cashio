@@ -3,6 +3,7 @@ from typing import Optional
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.database.unit_of_work import flush_and_expire
 from app.models.model import Category
 from app.repositories.user_crud import get_user_by_username
 from app.schemas.category_schema import CategoryCreate
@@ -73,8 +74,7 @@ def create_category(db: Session, user_id: int, category: CategoryCreate):
     )
 
     db.add(db_category)
-    db.commit()
-    db.refresh(db_category)
+    flush_and_expire(db)
 
     return db_category
 

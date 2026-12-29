@@ -49,11 +49,9 @@ def create_mutual_fund(
 
 
         db.add(db_fund)
-        db.commit()
-        db.refresh(db_fund)
+        flush_and_expire(db)
         return db_fund
     except IntegrityError:
-        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Mutual fund with name '{fund.name}' already exists in this ledger",
@@ -95,11 +93,9 @@ def update_mutual_fund(
         for field, value in update_data.items():
             setattr(db_fund, field, value)
         db_fund.updated_at = datetime.now(timezone.utc)  # type: ignore[reportAttributeAccessIssue]
-        db.commit()
-        db.refresh(db_fund)
+        flush_and_expire(db)
         return db_fund
     except IntegrityError:
-        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Mutual fund with name '{fund_update.name}' already exists in this ledger",

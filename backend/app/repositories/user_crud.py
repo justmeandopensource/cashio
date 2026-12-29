@@ -1,6 +1,7 @@
 from datetime import datetime
 from sqlalchemy.orm import Session
 
+from app.database.unit_of_work import flush_and_expire
 from app.models.model import User
 from app.schemas.user_schema import UserCreate
 from app.security.user_security import hash_password
@@ -23,8 +24,7 @@ def create_user(db: Session, user: UserCreate):
         hashed_password=hashed_password,
     )
     db.add(db_user)
-    db.commit()
-    db.refresh(db_user)
+    flush_and_expire(db)
     return db_user
 
 
@@ -40,8 +40,7 @@ def update_user(db: Session, user_id: int, full_name: str | None = None, email: 
         if email is not None:
             db_user.email = email  # type: ignore[reportAttributeAccessIssue]
         db_user.updated_at = datetime.now()  # type: ignore[reportAttributeAccessIssue]
-        db.commit()
-        db.refresh(db_user)
+        flush_and_expire(db)
     return db_user
 
 
@@ -51,8 +50,7 @@ def update_password(db: Session, user_id: int, new_password: str):
         db_user.hashed_password = hash_password(new_password)  # type: ignore
         # Update the updated_at timestamp to current local time
         db_user.updated_at = datetime.now()  # type: ignore[reportAttributeAccessIssue]
-        db.commit()
-        db.refresh(db_user)
+        flush_and_expire(db)
     return db_user
 
 
@@ -61,6 +59,5 @@ def set_default_ledger(db: Session, user_id: int, ledger_id: int | None):
     if db_user:
         db_user.default_ledger_id = ledger_id  # type: ignore[reportAttributeAccessIssue]
         db_user.updated_at = datetime.now()  # type: ignore[reportAttributeAccessIssue]
-        db.commit()
-        db.refresh(db_user)
+        flush_and_expire(db)
     return db_user
