@@ -61,6 +61,8 @@ docker exec db psql -U "$POSTGRES_USER" -d postgres -1 \
 docker compose start backend
 ```
 
+Idempotency keys are restored with the rest of the data. A write made after the backup was taken is gone, and so is its key: a client that sends that request again saves it again.
+
 The pre-restore backups are ordinary backup files; delete them from the list when no longer needed.
 
 ## CLI Usage

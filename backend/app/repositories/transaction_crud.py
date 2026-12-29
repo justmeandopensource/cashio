@@ -723,9 +723,14 @@ def create_transfer_transaction(db: Session, transfer: TransferCreate, user_id: 
         transfer_type="destination",
         tags=transfer.tags,
     )
-    create_transaction(db=db, transaction=transferIn)
+    destination_tx = create_transaction(db=db, transaction=transferIn)
 
-    return {"message": "funds transferred successfully"}
+    return {
+        "message": "Transfer completed successfully",
+        "transfer_id": str(transfer_id),
+        "source_transaction_id": source_tx.transaction_id,
+        "destination_transaction_id": destination_tx.transaction_id,
+    }
 
 
 def get_split_transactions(

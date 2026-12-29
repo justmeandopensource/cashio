@@ -180,24 +180,6 @@ def test_opposite_switches_do_not_deadlock(mf_world, db):
     assert db.fund(w.fund_b)["total_units"] == Decimal("120")
 
 
-@pytest.fixture
-def short_lock_wait():
-    """New connections give up on a lock after 200 ms instead of 5 s."""
-    from sqlalchemy import event
-
-    from app.database.connection import engine
-
-    def shorten(dbapi_conn, record, proxy):
-        with dbapi_conn.cursor() as cur:
-            cur.execute("SET lock_timeout = 200")
-        dbapi_conn.commit()
-
-    event.listen(engine, "checkout", shorten)
-    yield
-    event.remove(engine, "checkout", shorten)
-    engine.dispose()
-
-
 def test_a_long_wait_is_answered_with_503(world, db, short_lock_wait):
     w = world
     holder = psycopg2.connect(**ENV.dsn())

@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
+from app.database.idempotency import idempotent_router
 from app.dependencies import get_validated_ledger
 from app.models.model import Ledger
 from app.repositories import ledger_crud
@@ -9,7 +10,7 @@ from app.schemas import ledger_schema, user_schema
 from app.schemas.ledger_schema import LedgerUpdate
 from app.security.user_security import get_current_user
 
-ledger_router = APIRouter(prefix="/ledger")
+ledger_router = idempotent_router(prefix="/ledger")
 
 
 @ledger_router.get("/list", response_model=list[ledger_schema.Ledger], tags=["ledgers"])

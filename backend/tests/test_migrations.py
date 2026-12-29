@@ -614,6 +614,22 @@ def test_0004_refuses_a_breaking_row_by_id(at_0003, change, said):
     assert (rows_of(at_0003), facts_of(at_0003)) == (before_rows, before_facts)
 
 
+# -- revision 0005 -----------------------------------------------------------------------
+
+
+def test_0005_adds_one_table_and_nothing_else(at_0003):
+    engine = create_engine(scratch_url(at_0003), poolclass=NullPool)
+    with engine.begin() as conn:
+        command.upgrade(migrate._config(conn), "0004")
+    before = facts_of(at_0003)
+    with engine.begin() as conn:
+        command.upgrade(migrate._config(conn), "0005")
+    assert set(diff_facts(facts_of(at_0003), before)) == {
+        "tables.idempotency_keys: not expected",
+        "sequences.idempotency_keys_id_seq: not expected",
+    }
+
+
 # -- T6 and T7: refusals -------------------------------------------------------------------
 
 
@@ -722,7 +738,7 @@ def test_downgrade_is_refused_and_changes_nothing(empty):
             command.downgrade(migrate._config(conn), "base")
         conn.rollback()
     assert revision_of(empty) == head_revision()
-    assert facts_of(empty) == before and len(before["tables"]) == 17
+    assert facts_of(empty) == before and len(before["tables"]) == 18
 
 
 # -- T10: the restore's migrate step -------------------------------------------------------------

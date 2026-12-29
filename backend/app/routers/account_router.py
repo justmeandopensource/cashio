@@ -1,15 +1,16 @@
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
+from app.database.idempotency import idempotent_router
 from app.dependencies import get_validated_ledger
 from app.models.model import Ledger
 from app.repositories import account_crud
 from app.schemas import account_schema
 
-account_router = APIRouter(prefix="/ledger")
+account_router = idempotent_router(prefix="/ledger")
 
 
 @account_router.get(

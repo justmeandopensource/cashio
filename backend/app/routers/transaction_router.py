@@ -2,17 +2,18 @@ from datetime import datetime
 from typing import List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
+from app.database.idempotency import idempotent_router
 from app.dependencies import get_validated_ledger
 from app.models.model import Account, Ledger
 from app.repositories import account_crud, ledger_crud, transaction_crud
 from app.schemas import transaction_schema, user_schema
 from app.security.user_security import get_current_user
 
-transaction_router = APIRouter(prefix="/ledger")
+transaction_router = idempotent_router(prefix="/ledger")
 
 
 @transaction_router.get(
@@ -164,11 +165,9 @@ def add_transfer_transaction(
     user: user_schema.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    transaction_crud.create_transfer_transaction(
+    return transaction_crud.create_transfer_transaction(
         db=db, transfer=transfer, user_id=user.user_id
     )
-
-    return {"message": "Transfer completed successfully"}
 
 
 

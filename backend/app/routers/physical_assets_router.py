@@ -1,9 +1,10 @@
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
+from app.database.idempotency import idempotent_router
 from app.dependencies import get_validated_ledger
 from app.models.model import Ledger
 from app.repositories.asset_type_crud import (
@@ -30,7 +31,7 @@ from app.repositories.asset_transaction_crud import (
 )
 from app.schemas import physical_assets_schema
 
-physical_assets_router = APIRouter(prefix="/ledger")
+physical_assets_router = idempotent_router(prefix="/ledger")
 
 
 # Asset Type Management Endpoints

@@ -21,7 +21,7 @@ def test_database_is_a_throwaway_test_database(db):
 
 def test_all_model_tables_exist(db):
     expected = {
-        "users", "refresh_tokens", "api_tokens", "ledgers", "accounts", "categories",
+        "users", "refresh_tokens", "api_tokens", "idempotency_keys", "ledgers", "accounts", "categories",
         "transactions", "transaction_splits", "tags", "transaction_tags", "asset_types",
         "physical_assets", "asset_transactions", "amcs", "mutual_funds", "budgets",
         "mf_transactions",

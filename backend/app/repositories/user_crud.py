@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app.database.unit_of_work import flush_and_expire
 from app.models.model import User
 from app.schemas.user_schema import UserCreate
-from app.security.user_security import hash_password
+from app.security import user_security  # as a module: it imports this one too
 
 
 def any_user_exists(db: Session) -> bool:
@@ -16,7 +16,7 @@ def get_user_by_username(db: Session, username: str):
 
 
 def create_user(db: Session, user: UserCreate):
-    hashed_password = hash_password(user.password)
+    hashed_password = user_security.hash_password(user.password)
     db_user = User(
         full_name=user.full_name,
         username=user.username,
@@ -47,7 +47,7 @@ def update_user(db: Session, user_id: int, full_name: str | None = None, email: 
 def update_password(db: Session, user_id: int, new_password: str):
     db_user = db.query(User).filter(User.user_id == user_id).first()
     if db_user:
-        db_user.hashed_password = hash_password(new_password)  # type: ignore
+        db_user.hashed_password = user_security.hash_password(new_password)  # type: ignore
         # Update the updated_at timestamp to current local time
         db_user.updated_at = datetime.now()  # type: ignore[reportAttributeAccessIssue]
         flush_and_expire(db)

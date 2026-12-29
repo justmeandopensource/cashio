@@ -217,3 +217,21 @@ def full_world(mf_world, client):
     bob = replay.step("bob", lambda: factories.build_bob(client))
     world.bob = bob
     return world
+
+
+@pytest.fixture
+def short_lock_wait():
+    """New connections give up on a lock after 200 ms instead of 5 s."""
+    from sqlalchemy import event
+
+    from app.database.connection import engine
+
+    def shorten(dbapi_conn, record, proxy):
+        with dbapi_conn.cursor() as cur:
+            cur.execute("SET lock_timeout = 200")
+        dbapi_conn.commit()
+
+    event.listen(engine, "checkout", shorten)
+    yield
+    event.remove(engine, "checkout", shorten)
+    engine.dispose()

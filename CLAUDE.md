@@ -91,7 +91,7 @@ backend/app/
 ├── models/          # SQLAlchemy ORM entities
 ├── schemas/         # Pydantic request/response models
 ├── security/        # JWT authentication
-├── database/        # DB connection, session via get_db() dependency; migrate.py runs the migrations
+├── database/        # DB connection, session via get_db() dependency; unit_of_work.py, idempotency.py; migrate.py runs the migrations
 └── utils/
 backend/migrations/  # Alembic: env.py, versions/NNNN_*.py, the two legacy schema signatures
 backend/alembic.ini
@@ -106,10 +106,20 @@ backend/alembic.ini
 - A record missing from the lock result was deleted by another request meanwhile: answer 404. Waiting longer than `DB_LOCK_TIMEOUT_MS` (default 5000) or a deadlock gives 503 with `Retry-After: 1` and "Nothing was changed; try again."
 - Do not wrap an endpoint in `except Exception`: it hides those answers behind a 500.
 
+**Idempotency keys** (`database/idempotency.py`, table `idempotency_keys`): a client that puts `Idempotency-Key: <random text>` on a POST, PUT, PATCH or DELETE can send the same request again without writing twice.
+- The first request stores its status, body and content type in the same transaction as its change. A repeat within 24 hours (`KEY_LIFETIME`) gets that answer with `Idempotency-Replayed: true` and writes nothing. That includes a delete: 200 again, not 404.
+- A key belongs to one user and one request: method, path, query and body bytes are hashed. Another request with the same key gets 422; a key that is empty, has spaces or is over 255 characters gets 400.
+- Two at once with one key: the second waits for the first, then replays, or runs if the first failed. Waiting longer than `DB_LOCK_TIMEOUT_MS` gives the usual 503.
+- Error answers are not stored, because an error means nothing was changed; the same key can be sent again.
+- Build a router that has writes with `idempotent_router(...)`, which sets both halves: the `claim` dependency (after the login check, before any row lock) and `IdempotentRoute` (hashes the body, stores the answer). `test_which_writes_take_a_key` fails on a write that is on neither such a router nor the exceptions list.
+- Not covered, the key is ignored: `user_router`, `system_router` (login, tokens, backup, restore) and `bulk_fetch_nav` (`NOT_KEYED`; it saves nothing).
+- Expired keys are deleted by the next keyed write; there is no job. The web UI sends no keys.
+
 The feature domains are: `user`, `ledger`, `account`, `transaction`, `category`, `tag`, `physical_assets`, `mutual_funds`, `budget`, `insights`, `net_worth`, `fund_flow`, `search`, `integrity`, `system`. Each domain has a router and a schema module; its logic lives in a repository module, a service module, or both.
 
 **Transfers with a fee** (`repositories/transaction_crud.py`):
 - Storage: the source leg has `debit = amount + fee` and `is_split = true`, with two splits: "Transfer amount" (no category) and "Transfer fee" (the fee's expense category). The destination leg is credited the amount (same ledger) or `destination_amount` (cross-ledger).
+- The transfer POST returns `transfer_id`, `source_transaction_id` and `destination_transaction_id` next to its message.
 - `get_transfer_fee_parts` is the one reader of that shape. The transfer GET returns its result as `transfer_amount`, `fee_amount`, `fee_category_id` and `fee_category_name`.
 - `TransferUpdate.source_amount` excludes the fee. If the transfer has a fee and the PUT leaves `fee_amount` out, it is refused with 400 before anything is written. Older API clients sent the fee-inclusive debit as `source_amount` with no fee, which dropped the fee and over-credited the destination. An explicit `null` or `0` removes the fee.
 - Transfer amounts are quantised to 2 decimals with `_money` before any arithmetic, so the debit always equals the sum of its splits.
@@ -178,6 +188,7 @@ The schema is built and changed only by Alembic revisions in `backend/migrations
   - It first looks for rows that break a rule and stops with their ids (`SETUP.md`, "Rows the upgrade refuses").
   - These are a safety net: a write must still refuse bad input itself with a clear 400, because a violation that reaches the database is only a generic 409.
   - Two shapes are allowed on purpose: a split of 0/0 (0.004 is accepted and rounds to nothing), and a negative `total_invested_cash` (an integrity error, not a constraint).
+- **Revision `0005` (Cashio 26.8.0) adds one table**, `idempotency_keys`.
 - **Naming convention** (`database/connection.py`): primary keys, foreign keys and unnamed unique constraints get PostgreSQL's own default names (`<table>_pkey`, `<table>_<column>_fkey`, `<table>_<column>_key`), which is what every existing database has. CHECK constraints have no convention: name each one explicitly.
 
 **Rules for schema changes**
@@ -250,8 +261,9 @@ The backend has a pytest suite in `backend/tests/`, run with `./run-tests` (see 
 - Every integrity finding code needs a planted case in `tests/test_integrity_faults.py` (`FAULTS`); a meta-test compares that table with the codes in `integrity_service.py`.
 - A change to a write path starts with a failing test.
 - No test may use the network or the scheduler, or depend on name ordering (the test cluster uses the `C` locale).
-- Schema tests live in `tests/test_migrations.py`: one linear history and the revision-file rules; models versus migrations (autogenerate diff and schema facts, both must be empty); revision `0001` rebuilding `tests/data/prod_schema_26.4.0.sql` exactly (`pg_dump -s` and schema facts); adoption of both legacy shapes with rows intact; revision `0002` (which schema facts it changes, rows untouched, NULL timestamps filled, nothing kept when it fails midway); revision `0003` (drifted averages corrected, nothing else touched); revision `0004` (adds exactly its constraints and index, refuses each kind of bad row by id); refusal of other schemas and of newer revisions with nothing changed; two processes upgrading at once; no downgrade; the restore's migrate step. The two files in `tests/data/` and the two signatures in `backend/migrations/` are frozen: never regenerate them.
+- Schema tests live in `tests/test_migrations.py`: one linear history and the revision-file rules; models versus migrations (autogenerate diff and schema facts, both must be empty); revision `0001` rebuilding `tests/data/prod_schema_26.4.0.sql` exactly (`pg_dump -s` and schema facts); adoption of both legacy shapes with rows intact; revision `0002` (which schema facts it changes, rows untouched, NULL timestamps filled, nothing kept when it fails midway); revision `0003` (drifted averages corrected, nothing else touched); revision `0004` (adds exactly its constraints and index, refuses each kind of bad row by id); revision `0005` (one table, nothing else); refusal of other schemas and of newer revisions with nothing changed; two processes upgrading at once; no downgrade; the restore's migrate step. The two files in `tests/data/` and the two signatures in `backend/migrations/` are frozen: never regenerate them.
 
+- `test_idempotency.py` repeats every entry of `WRITES` with a key, so a new entry there is covered.
 - Atomicity and concurrency: `tests/support/faults.py` plants a trigger that makes one write fail (`failing`) or wait (`gate`, which makes two requests overlap for certain), and counts commits (`commits`). A new money write needs a case in `test_atomicity.py`, an entry in `WRITES` in `test_one_commit.py`, and a double-submit test in `test_concurrency.py`. Any other new write needs an entry in `_simple_writes`.
 
 **Not covered yet:** insights, budgets, search and net-worth numbers (they need a fixed clock), the whole backup to restore round trip through the API (pg_dump, worker thread and database swap; only its validate and migrate steps are tested).

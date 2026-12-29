@@ -12,6 +12,7 @@ from slowapi.errors import RateLimitExceeded
 from sqlalchemy.exc import IntegrityError, OperationalError
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.database.idempotency import IdempotentReplay, replay_handler
 from app.database.migrate import MigrationError, check_at_head, upgrade_database
 from app.database.unit_of_work import unit_of_work
 from app.logging_config import configure_logging
@@ -95,6 +96,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.add_exception_handler(IdempotentReplay, replay_handler)
+
 
 @app.exception_handler(IntegrityError)
 async def integrity_error_handler(request: Request, exc: IntegrityError):

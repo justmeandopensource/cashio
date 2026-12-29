@@ -1,14 +1,15 @@
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import Depends, Query
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
+from app.database.idempotency import idempotent_router
 from app.repositories import category_crud
 from app.schemas import category_schema, user_schema
 from app.security.user_security import get_current_user
 
-category_router = APIRouter(prefix="/category")
+category_router = idempotent_router(prefix="/category")
 
 
 @category_router.get(

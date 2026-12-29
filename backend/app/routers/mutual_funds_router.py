@@ -2,10 +2,11 @@ from typing import List, Optional
 from decimal import Decimal
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
+from app.database.idempotency import idempotent_router
 from app.dependencies import get_validated_ledger
 from app.models.model import Ledger, MutualFund
 from app.repositories.amc_crud import (
@@ -43,7 +44,7 @@ from app.services.nav_fetch_helpers import (
 )
 from app.utils.xirr_calculator import calculate_xirr
 
-mutual_funds_router = APIRouter(prefix="/ledger")
+mutual_funds_router = idempotent_router(prefix="/ledger")
 
 
 # AMC Management Endpoints

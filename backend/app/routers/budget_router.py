@@ -1,14 +1,15 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
+from app.database.idempotency import idempotent_router
 from app.dependencies import get_validated_ledger
 from app.models.model import Ledger
 from app.repositories import budget_crud
 from app.schemas import budget_schema, user_schema
 from app.security.user_security import get_current_user
 
-budget_router = APIRouter(prefix="/ledger", tags=["budgets"])
+budget_router = idempotent_router(prefix="/ledger", tags=["budgets"])
 
 
 @budget_router.get(

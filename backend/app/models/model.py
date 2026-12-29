@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     String,
     UniqueConstraint,
@@ -88,6 +89,33 @@ class APIToken(Base):
     __table_args__ = (
         Index("idx_api_tokens_user_id", "user_id"),
         Index("idx_api_tokens_token_hash", "token_hash"),
+    )
+
+
+class IdempotencyKey(Base):
+    """The answer a write got, kept for a day so that a retry with the same
+    ``Idempotency-Key`` gets it again instead of writing twice (see
+    app/database/idempotency.py). The answer is NULL only while the request
+    that claimed the key is still running, which no other request can see."""
+
+    __tablename__ = "idempotency_keys"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False
+    )
+    key: Mapped[str] = mapped_column(String(255), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    response_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    response_body: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    response_content_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "key", name="uq_idempotency_keys_user_key"),
+        Index("idx_idempotency_keys_created_at", "created_at"),
     )
 
 

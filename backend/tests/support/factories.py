@@ -232,23 +232,11 @@ def transfer_body(
 
 
 def transfer(api: Api, ledger_id: int, source: int, destination: int, amount: Any, **kwargs) -> str:
-    """Create a transfer and return its transfer_id.
-
-    The POST answers with a message only, so the id is read back from the
-    source account's newest transfer leg.
-    """
-    api.post(
+    """Create a transfer and return its transfer_id."""
+    return api.post(
         f"/ledger/{ledger_id}/transaction/transfer",
         transfer_body(source, destination, amount, **kwargs),
-    )
-    transfer_id = shared_db().scalar(
-        "SELECT transfer_id::text FROM transactions "
-        "WHERE account_id = %(a)s AND transfer_type = 'source' "
-        "ORDER BY transaction_id DESC LIMIT 1",
-        a=source,
-    )
-    assert transfer_id, "transfer was not created"
-    return transfer_id
+    )["transfer_id"]
 
 
 # -- mutual funds ----------------------------------------------------------------
