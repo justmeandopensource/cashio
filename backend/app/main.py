@@ -40,6 +40,7 @@ from app.routers.mutual_funds_router import mutual_funds_router
 from app.routers.net_worth_router import net_worth_router
 from app.routers.physical_assets_router import physical_assets_router
 from app.routers.report_router import report_router
+from app.routers.resolve_router import resolve_router
 from app.routers.search_router import search_router
 from app.routers.system_router import system_router
 from app.routers.tag_router import tag_router
@@ -162,6 +163,7 @@ app.include_router(budget_router)
 app.include_router(search_router)
 app.include_router(fund_flow_router)
 app.include_router(report_router)
+app.include_router(resolve_router)
 app.include_router(integrity_router)
 app.include_router(audit_router)
 app.include_router(system_router)
