@@ -6,7 +6,8 @@ from uuid import UUID
 from fastapi import HTTPException, status
 
 from app.models.model import MfTransaction, Transaction, TransactionSplit, Account, Category
-from app.repositories import transaction_crud, account_crud
+from app.repositories import account_crud
+from app.repositories.transaction_crud import _money, book_on_account
 from app.schemas import mutual_funds_schema
 
 
@@ -66,27 +67,29 @@ def create_mf_transaction(
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND, detail="Account not found"
                 )
-            if transaction_data.amount_excluding_charges <= 0:
+            # Round once, up front, so the cash leg, its splits, the balance, the
+            # record and the fund counters all use the same 2-decimal amounts.
+            amount_excluding_charges = _money(transaction_data.amount_excluding_charges)
+            other_charges = _money(transaction_data.other_charges)
+            if amount_excluding_charges <= 0:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Amount excluding charges must be greater than 0 for buy/sell transactions",
                 )
-            if transaction_data.other_charges < 0:
+            if other_charges < 0:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Other charges cannot be negative",
                 )
 
             # Validate expense category if charges are present
-            if transaction_data.other_charges > 0 and not transaction_data.expense_category_id:
+            if other_charges > 0 and not transaction_data.expense_category_id:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Expense category is required when other charges are present",
                 )
 
             # Calculate NAV and total amount
-            amount_excluding_charges = Decimal(str(transaction_data.amount_excluding_charges))
-            other_charges = Decimal(str(transaction_data.other_charges))
             units = Decimal(str(transaction_data.units))
             nav_per_unit = amount_excluding_charges / units
 
@@ -132,12 +135,10 @@ def create_mf_transaction(
                 # BUY: total debit = amount + charges
                 transaction_debit = amount_excluding_charges + other_charges
                 transaction_credit = Decimal("0")
-                account_amount_change = -transaction_debit
             else:
                 # SELL: net credit = amount - charges
                 transaction_credit = amount_excluding_charges - other_charges
                 transaction_debit = Decimal("0")
-                account_amount_change = transaction_credit
 
             financial_transaction = Transaction(
                 account_id=transaction_data.account_id,
@@ -191,8 +192,7 @@ def create_mf_transaction(
                     ))
 
             # Update account balance once with total/net amount
-            account.balance = account.balance + account_amount_change  # type: ignore
-            account.net_balance = account.net_balance + account_amount_change  # type: ignore
+            book_on_account(account, transaction_credit, transaction_debit)
 
             db.commit()
 
@@ -489,15 +489,9 @@ def delete_mf_transaction(db: Session, mf_transaction_id: int) -> None:
         if financial_transaction:
             account = financial_transaction.account
             if account:  # type: ignore
-                amount = financial_transaction.credit if financial_transaction.credit > 0 else financial_transaction.debit  # type: ignore
-                if db_transaction.transaction_type == "buy":  # type: ignore[reportGeneralTypeIssues]
-                    # Buy transaction originally debited the account, so when deleting we need to credit it back
-                    account.balance += amount  # type: ignore
-                    account.net_balance += amount  # type: ignore
-                elif db_transaction.transaction_type == "sell":  # type: ignore[reportGeneralTypeIssues]
-                    # Sell transaction originally credited the account, so when deleting we need to debit it back
-                    account.balance -= amount  # type: ignore
-                    account.net_balance -= amount  # type: ignore
+                book_on_account(
+                    account, financial_transaction.credit, financial_transaction.debit, reverse=True
+                )
             db.delete(financial_transaction)
 
     # Delete linked charge transaction if it exists
@@ -506,10 +500,9 @@ def delete_mf_transaction(db: Session, mf_transaction_id: int) -> None:
         if charge_transaction:
             account = charge_transaction.account
             if account:
-                # Charge transactions are always debits (expenses), so when deleting we credit back
-                amount = charge_transaction.debit
-                account.balance += amount  # type: ignore
-                account.net_balance += amount  # type: ignore
+                book_on_account(
+                    account, charge_transaction.credit, charge_transaction.debit, reverse=True
+                )
             db.delete(charge_transaction)
 
     # If it's a switch transaction, delete the linked transaction as well

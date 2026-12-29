@@ -82,7 +82,9 @@ def get_transactions_for_account_id(
             "is_cross_ledger_transfer": transaction.transfer_id in cross_ledger_transfer_ids,
             "is_asset_transaction": transaction.is_asset_transaction,
             "is_mf_transaction": transaction.is_mf_transaction,
-            "transfer_id": str(transaction.transfer_id),
+            "transfer_id": (
+                str(transaction.transfer_id) if transaction.transfer_id else None
+            ),
             "transfer_type": transaction.transfer_type,
             "created_at": transaction.created_at,
             "tags": [
@@ -287,6 +289,24 @@ _CENT = Decimal("0.01")
 def _money(value) -> Decimal:
     """Quantise an amount to the 2 decimals the Numeric(15, 2) columns hold."""
     return Decimal(str(value)).quantize(_CENT, rounding=ROUND_HALF_UP)
+
+
+def book_on_account(
+    account: Account, credit: Decimal, debit: Decimal, reverse: bool = False
+) -> None:
+    """Move an account's balance by one cash row, or take that row back out.
+
+    An asset account's balance is what you have (a credit raises it); a
+    liability account's is what you owe (a debit raises it). Does not commit.
+    """
+    change = credit - debit
+    if account.type == "liability":  # type: ignore[reportGeneralTypeIssues]
+        change = -change
+    if reverse:
+        change = -change
+    account.balance += change  # type: ignore
+    account.net_balance = account.opening_balance + account.balance  # type: ignore
+    account.updated_at = datetime.now()  # type: ignore
 
 
 SPLITS_ON_UNSPLIT = (
@@ -1414,7 +1434,9 @@ def get_transactions_for_ledger_id(
             "is_cross_ledger_transfer": transaction.transfer_id in cross_ledger_transfer_ids,
             "is_asset_transaction": transaction.is_asset_transaction,
             "is_mf_transaction": transaction.is_mf_transaction,
-            "transfer_id": str(transaction.transfer_id),
+            "transfer_id": (
+                str(transaction.transfer_id) if transaction.transfer_id else None
+            ),
             "transfer_type": transaction.transfer_type,
             "created_at": transaction.created_at,
             "tags": [

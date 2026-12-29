@@ -140,14 +140,23 @@ def test_delete_the_only_trade_gives_zeros(asset_world, db):
     assert db.balances(w.current) == (D("0.00"), D("1000.00"))
 
 
-@pytest.mark.expect_warnings(leg_on_liability_account=1)
-def test_buy_on_a_liability_account_raises_the_debt(asset_world, db):
-    """Asset create books a liability account correctly (unlike MF create);
-    the report still lists the leg, because deleting it would misbook."""
+def test_buy_and_delete_on_a_liability_account(asset_world, db):
+    """A liability's balance is what is owed, so a buy raises it."""
     w = asset_world
     loan = f.account(w.api, w.uk, "Loan", type="liability", subtype="loan", opening=1000)["account_id"]
-    f.asset_buy(w.api, w.uk, w.gold, loan, 2, "50.00")
+    buy = f.asset_buy(w.api, w.uk, w.gold, loan, 2, "50.00")
     assert db.balances(loan) == (D("100.00"), D("1100.00"))
+    w.api.delete(f"/ledger/{w.uk}/asset-transaction/{buy['asset_transaction_id']}")
+    assert db.balances(loan) == (D("0.00"), D("1000.00"))
+
+
+def test_sell_and_delete_on_a_liability_account(asset_world, db):
+    w = asset_world
+    f.asset_buy(w.api, w.uk, w.gold, w.current, 10, "60.00", date=D1)
+    sell = f.asset_sell(w.api, w.uk, w.gold, w.card, 4, "65.00", date=D2)
+    assert db.balances(w.card) == (D("-260.00"), D("-260.00"))
+    w.api.delete(f"/ledger/{w.uk}/asset-transaction/{sell['asset_transaction_id']}")
+    assert db.balances(w.card) == (D("0.00"), D("0.00"))
 
 
 def test_trades_refuse_assets_and_accounts_from_elsewhere(asset_world, bob_world, db):

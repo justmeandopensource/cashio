@@ -410,13 +410,79 @@ def test_listings(mf_world):
     w.api.get(f"/ledger/{w.uk}/mutual-fund/99999/transactions", expect=404)
 
 
-# -- liability accounts ----------------------------------------------------------
+# -- liability accounts and rounding ---------------------------------------------
+# A liability's balance is what is owed: a debit raises it, a credit lowers it.
 
 
-def test_buy_then_delete_on_a_liability_account_nets_to_zero(mf_world, db):
-    """Passes today only because the create and the delete make the same sign
-    error (test_known_bugs.py). It fails if one side is fixed without the other."""
+def test_buy_on_a_liability_account_raises_the_debt(mf_world, db):
     w = mf_world
     buy = f.mf_buy(w.api, w.uk, w.fund_a, w.card, 10, "100.00")
+    assert db.balances(w.card) == (D("100.00"), D("100.00"))
     w.api.delete(f"/ledger/{w.uk}/mf-transaction/{buy['mf_transaction_id']}")
     assert db.balances(w.card) == (D("0.00"), D("0.00"))
+
+
+def test_sell_into_a_liability_account_lowers_the_debt(mf_world, db):
+    w = mf_world
+    f.mf_buy(w.api, w.uk, w.fund_a, w.broker, 10, "100.00")
+    sell = f.mf_sell(w.api, w.uk, w.fund_a, w.card, 4, "48.00")
+    assert db.balances(w.card) == (D("-48.00"), D("-48.00"))
+    w.api.delete(f"/ledger/{w.uk}/mf-transaction/{sell['mf_transaction_id']}")
+    assert db.balances(w.card) == (D("0.00"), D("0.00"))
+
+
+def test_charges_on_a_liability_account(mf_world, db):
+    w = mf_world
+    buy = f.mf_buy(w.api, w.uk, w.fund_a, w.card, 10, "100.00", charges="5.00", category_id=w.utilities)
+    assert db.balance(w.card) == D("105.00")
+    sell = f.mf_sell(w.api, w.uk, w.fund_a, w.card, 4, "48.00", charges="3.00", category_id=w.utilities)
+    assert db.balance(w.card) == D("60.00")
+    for row in (sell, buy):
+        w.api.delete(f"/ledger/{w.uk}/mf-transaction/{row['mf_transaction_id']}")
+    assert db.balances(w.card) == (D("0.00"), D("0.00"))
+
+
+@pytest.mark.parametrize("account, before, after", [("broker", "-105.00", "0.00"), ("card", "105.00", "0.00")])
+def test_delete_reverses_a_legacy_separate_charge_leg(mf_world, db, account, before, after):
+    """Old rows keep the charges as a second cash leg (82 of them in
+    production on 2026-12-29). No endpoint writes that shape any more, so it
+    is planted by SQL; the delete must reverse both legs."""
+    w = mf_world
+    account_id = getattr(w, account)
+    buy = f.mf_buy(w.api, w.uk, w.fund_a, account_id, 10, "100.00")["mf_transaction_id"]
+    charge = f.expense(w.api, w.uk, account_id, "5.00", w.utilities)["transaction_id"]
+    db.execute("UPDATE transactions SET is_mf_transaction = true WHERE transaction_id = %(id)s", id=charge)
+    db.execute(
+        "UPDATE mf_transactions SET linked_charge_transaction_id = %(charge)s, other_charges = 5, "
+        "total_amount = 105 WHERE mf_transaction_id = %(id)s",
+        charge=charge, id=buy,
+    )
+    assert db.balance(account_id) == D(before)
+    w.api.delete(f"/ledger/{w.uk}/mf-transaction/{buy}")
+    assert db.balance(account_id) == D(after)
+    assert db.count("transactions") == 0
+
+
+def test_amounts_round_half_up_once_and_everything_follows(mf_world, db):
+    """100.005 is 100.01 in the cash leg, the balance, the record and the fund.
+    The positive starting balance matters: -100.005 alone would round to
+    -100.01 like the leg and hide an unrounded booking."""
+    w = mf_world
+    f.income(w.api, w.uk, w.savings, "500.00", w.salary)
+    buy = f.mf_buy(w.api, w.uk, w.fund_a, w.savings, 10, "100.005", charges="1.005", category_id=w.utilities)
+    row = db.mf_row(buy["mf_transaction_id"])
+    assert (row["amount_excluding_charges"], row["other_charges"], row["total_amount"]) == (
+        D("100.01"), D("1.01"), D("101.02"))
+    assert _leg(db, buy["mf_transaction_id"])["debit"] == D("101.02")
+    assert db.balance(w.savings) == D("398.98")
+    assert _counters(db, w.fund_a)["invested"] == D("100.0100")
+    w.api.delete(f"/ledger/{w.uk}/mf-transaction/{buy['mf_transaction_id']}")
+    assert db.balance(w.savings) == D("500.00")
+    assert _counters(db, w.fund_a)["invested"] == D("0.0000")
+
+
+def test_an_amount_that_rounds_to_nothing_is_refused(mf_world, db):
+    w = mf_world
+    with db.unchanged():
+        body = f.mf_buy(w.api, w.uk, w.fund_a, w.broker, 1, "0.004", expect=400)
+        assert "greater than 0" in detail(body)

@@ -1,9 +1,8 @@
 """One planted fault per integrity finding code.
 
-Each case builds a little clean data through the API, breaks one thing (by
-SQL, or through the API where a known bug does the breaking) and states the
-report's exact ``by_code``. A few faults cannot be planted without tripping a
-second check; those companion codes are part of the expectation on purpose,
+Each case builds a little clean data through the API, breaks one thing by SQL and
+states the report's exact ``by_code``. A few faults cannot be planted without
+tripping a second check; those companion codes are part of the expectation on purpose,
 with the reason next to them.
 
 ``test_every_finding_code_has_a_fault`` fails when integrity_service.py gains
@@ -125,8 +124,9 @@ def net_balance_off(w, db):
 
 
 def mf_buy_on_liability_account(w, db):
-    """Through the API: the known sign bug does the breaking."""
+    """As booked before v26.5.2: with asset-account signs, so -100 not +100."""
     _buy(w, db, account=w.card)
+    _shift_balance(db, w.card, "-200.00")
 
 
 def check_liability_sign(rep, w, _):
@@ -134,54 +134,17 @@ def check_liability_sign(rep, w, _):
     assert (finding["stored"], finding["expected"], finding["difference"]) == (-100.0, 100.0, -200.0)
     assert finding["details"]["liability_sign_effect"] == -200.0
     assert finding["details"]["unexplained"] == 0.0
-    (leg,) = findings(rep, "leg_on_liability_account")
-    assert (leg["severity"], leg["details"]["kind"]) == ("warning", "mf")
-    assert (leg["details"]["booked_effect"], leg["details"]["correct_effect"]) == (-100.0, 100.0)
 
 
 def mf_buy_on_liability_plus_other_drift(w, db):
     _buy(w, db, account=w.card)
-    _shift_balance(db, w.card, "3.00")
+    _shift_balance(db, w.card, "-197.00")
 
 
 def check_partly_explained(rep, w, _):
     (finding,) = findings(rep, "account_balance_mismatch")
     assert finding["details"]["liability_sign_effect"] == -200.0
     assert finding["details"]["unexplained"] == 3.0
-
-
-def asset_buy_on_liability_account(w, db):
-    loan = f.account(w.api, w.uk, "Loan", type="liability", subtype="loan", opening=1000)["account_id"]
-    f.asset_buy(w.api, w.uk, w.gold, loan, 2, "50.00")
-
-
-def check_asset_leg_is_booked_correctly(rep, w, _):
-    (leg,) = findings(rep, "leg_on_liability_account")
-    assert leg["details"]["kind"] == "asset"
-    assert leg["details"]["booked_effect"] == leg["details"]["correct_effect"] == 100.0
-
-
-def asset_buy_then_delete_on_liability_account(w, db):
-    """Through the API: the delete reverses with asset-account signs."""
-    loan = f.account(w.api, w.uk, "Loan", type="liability", subtype="loan", opening=1000)["account_id"]
-    buy = f.asset_buy(w.api, w.uk, w.gold, loan, 2, "50.00")
-    w.api.delete(f"/ledger/{w.uk}/asset-transaction/{buy['asset_transaction_id']}")
-
-
-def check_twice_the_amount(rep, w, _):
-    (finding,) = findings(rep, "account_balance_mismatch")
-    assert (finding["stored"], finding["expected"], finding["details"]["unexplained"]) == (200.0, 0.0, 200.0)
-
-
-def mf_buy_with_half_a_cent(w, db):
-    """Through the API: the unrounded MF amount drifts the balance by a cent."""
-    f.income(w.api, w.uk, w.savings, "500.00", w.salary)
-    _buy(w, db, account=w.savings, amount="100.005")
-
-
-def check_one_cent(rep, w, _):
-    (finding,) = findings(rep, "account_balance_mismatch")
-    assert (finding["stored"], finding["expected"], finding["difference"]) == (400.0, 399.99, 0.01)
 
 
 def row_with_no_amount(w, db):
@@ -575,15 +538,9 @@ FAULTS = [
           {"account_balance_mismatch": 1}, check_liability_expected_is_debits_minus_credits),
     Fault("account_net_balance_mismatch", net_balance_off, {"account_net_balance_mismatch": 1}),
     Fault("account_balance_liability_sign", mf_buy_on_liability_account,
-          {"account_balance_liability_sign": 1, "leg_on_liability_account": 1}, check_liability_sign),
+          {"account_balance_liability_sign": 1}, check_liability_sign),
     Fault("account_balance_mismatch", mf_buy_on_liability_plus_other_drift,
-          {"account_balance_mismatch": 1, "leg_on_liability_account": 1}, check_partly_explained),
-    Fault("leg_on_liability_account", asset_buy_on_liability_account,
-          {"leg_on_liability_account": 1}, check_asset_leg_is_booked_correctly),
-    Fault("account_balance_mismatch", asset_buy_then_delete_on_liability_account,
-          {"account_balance_mismatch": 1}, check_twice_the_amount),
-    Fault("account_balance_mismatch", mf_buy_with_half_a_cent,
-          {"account_balance_mismatch": 1}, check_one_cent),
+          {"account_balance_mismatch": 1}, check_partly_explained),
     # rows and splits
     Fault("transaction_amount_shape", row_with_no_amount, {"transaction_amount_shape": 1}),
     Fault("transaction_amount_shape", row_with_both_amounts, {"transaction_amount_shape": 1}),
@@ -698,14 +655,14 @@ def test_every_finding_code_has_a_fault():
     in_service = set(codes_in_service())
     with_a_firing_case = {fault.code for fault in FAULTS if fault.code in fault.expected}
     assert in_service == with_a_firing_case
-    assert len(in_service) == 33
+    assert len(in_service) == 32
 
 
 def test_severities_are_as_documented():
     """CLAUDE.md, "Integrity report": which codes are warnings."""
     warnings = {code for code, severity in codes_in_service().items() if severity == "warning"}
     assert warnings == {
-        "leg_on_liability_account", "splits_on_unsplit_transaction", "transfer_legs_differ",
+        "splits_on_unsplit_transaction", "transfer_legs_differ",
         "leg_date_differs", "record_amounts", "fund_cost_basis_inconsistent",
         "current_value_mismatch", "asset_average_cost_drift", "asset_sell_before_buy",
         "category_is_group",

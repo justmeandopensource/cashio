@@ -11,8 +11,7 @@ state; re-running clears it.
 
 Severity: an error is wrong money or counters, a row the API can no longer
 edit or delete, or a link to another user's or ledger's data. A warning is a
-derived or path-dependent difference, a legacy quirk, or a row at risk from a
-known bug. See CLAUDE.md, "Integrity report".
+derived or path-dependent difference or a legacy quirk. See CLAUDE.md, "Integrity report".
 """
 
 from collections import Counter, defaultdict
@@ -196,9 +195,10 @@ def _check_accounts(db: Session, lid: int, out: _Findings) -> tuple[int, int]:
     """balance vs the account's transactions, with the sign the type implies.
 
     asset: credits - debits; liability: debits - credits (as income, expense
-    and transfer writes book them). MF trades book every account with asset
-    signs, so on a liability account each MF leg leaves the stored balance
-    off by 2 x (credit - debit); that part is reported separately.
+    and transfer writes book them). Before v26.5.2 MF trades booked every
+    account with asset signs, which leaves a liability account's stored
+    balance off by 2 x (credit - debit) per MF leg; a difference that this
+    explains in full gets its own code.
     """
     accounts = _rows(
         db,
@@ -234,7 +234,7 @@ def _check_accounts(db: Session, lid: int, out: _Findings) -> tuple[int, int]:
                     "account",
                     a["account_id"],
                     "Stored balance is off only by MF trades booked with asset-account "
-                    "signs on this liability account",
+                    "signs on this liability account (before v26.5.2)",
                     name=a["name"],
                     stored=balance,
                     expected=expected,
@@ -271,48 +271,6 @@ def _check_accounts(db: Session, lid: int, out: _Findings) -> tuple[int, int]:
                 stored=_num(a["net_balance"]),
                 expected=net_expected,
                 tolerance=ZERO,
-            )
-
-    legs = _rows(
-        db,
-        """
-        SELECT t.transaction_id, t.account_id, a.name, t.credit, t.debit,
-               t.is_mf_transaction, t.is_asset_transaction
-        FROM transactions t
-        JOIN accounts a ON a.account_id = t.account_id
-        WHERE a.ledger_id = :lid AND a.type = 'liability'
-          AND (t.is_mf_transaction OR t.is_asset_transaction)
-        ORDER BY t.transaction_id
-        """,
-        lid=lid,
-    )
-    for t in legs:
-        net = _num(t["credit"]) - _num(t["debit"])
-        if t["is_mf_transaction"]:
-            out.warning(
-                "leg_on_liability_account",
-                "transaction",
-                t["transaction_id"],
-                "MF leg on a liability account, booked with asset-account signs; "
-                "the account balance is off by 2 x this amount",
-                kind="mf",
-                account_id=t["account_id"],
-                account_name=t["name"],
-                booked_effect=net,
-                correct_effect=-net,
-            )
-        else:
-            out.warning(
-                "leg_on_liability_account",
-                "transaction",
-                t["transaction_id"],
-                "Asset-trade leg on a liability account, booked correctly; deleting "
-                "the trade through the API would misbook the balance",
-                kind="asset",
-                account_id=t["account_id"],
-                account_name=t["name"],
-                booked_effect=-net,
-                correct_effect=-net,
             )
     return len(accounts), tx_total
 

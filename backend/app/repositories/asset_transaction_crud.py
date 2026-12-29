@@ -6,6 +6,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.model import AssetTransaction, PhysicalAsset, Account, Transaction
+from app.repositories.transaction_crud import book_on_account
 from app.schemas.physical_assets_schema import AssetTransactionCreate, AssetTransactionUpdate
 
 
@@ -290,15 +291,14 @@ def delete_asset_transaction(db: Session, asset_transaction_id: int) -> bool:
 
     # --- Step 4: Reverse account balance ---
     if account:
-        if db_transaction.transaction_type == "buy":
-            # Buy was a debit (expense), so add back to balance
-            account.balance += db_transaction.total_amount
-        else:  # sell
-            # Sell was a credit (income), so subtract from balance
-            account.balance -= db_transaction.total_amount
-        
-        # Recalculate net_balance
-        account.net_balance = account.opening_balance + account.balance
+        total = db_transaction.total_amount
+        bought = db_transaction.transaction_type == "buy"
+        book_on_account(
+            account,
+            credit=Decimal("0") if bought else total,
+            debit=total if bought else Decimal("0"),
+            reverse=True,
+        )
 
     db.commit()
     return True

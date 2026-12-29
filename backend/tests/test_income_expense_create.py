@@ -61,6 +61,16 @@ def test_response_and_get_show_the_row(world):
     assert got["date"] == "2026-04-01T08:15:00"
 
 
+def test_lists_give_a_null_transfer_id_unless_the_row_is_a_transfer(world):
+    w = world
+    row = f.expense(w.api, w.uk, w.current, "5.00", w.groceries)
+    transfer_id = f.transfer(w.api, w.uk, w.current, w.savings, "7.00")
+    for path in (f"/ledger/{w.uk}/transactions", f"/ledger/{w.uk}/account/{w.current}/transactions"):
+        listed = {t["transaction_id"]: t["transfer_id"] for t in w.api.get(path)["transactions"]}
+        assert listed.pop(row["transaction_id"]) is None
+        assert set(listed.values()) == {str(transfer_id)}
+
+
 def test_minimal_body(world, db):
     """What an API client sends: no flags, no splits, no category."""
     w = world
