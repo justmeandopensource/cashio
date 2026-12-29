@@ -46,18 +46,10 @@ def create_asset_type(
     db: Session = Depends(get_db),
 ):
     """Create a new asset type for a ledger."""
-    try:
-        new_asset_type = create_asset_type_repo(
-            db=db, ledger_id=ledger_id, asset_type=asset_type
-        )
-        return new_asset_type
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error creating asset type: {str(e)}",
-        )
+    new_asset_type = create_asset_type_repo(
+        db=db, ledger_id=ledger_id, asset_type=asset_type
+    )
+    return new_asset_type
 
 
 @physical_assets_router.get(
@@ -132,18 +124,10 @@ def create_physical_asset(
     db: Session = Depends(get_db),
 ):
     """Create a new physical asset for a ledger."""
-    try:
-        new_asset = create_physical_asset_repo(
-            db=db, ledger_id=ledger_id, asset=asset
-        )
-        return new_asset
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error creating physical asset: {str(e)}",
-        )
+    new_asset = create_physical_asset_repo(
+        db=db, ledger_id=ledger_id, asset=asset
+    )
+    return new_asset
 
 
 @physical_assets_router.get(
@@ -268,18 +252,10 @@ def buy_asset(
             detail="This endpoint is for buy transactions only"
         )
 
-    try:
-        new_transaction = create_asset_transaction(
-            db=db, ledger_id=ledger_id, transaction_data=transaction
-        )
-        return new_transaction
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error processing buy transaction: {str(e)}",
-        )
+    new_transaction = create_asset_transaction(
+        db=db, ledger_id=ledger_id, transaction_data=transaction
+    )
+    return new_transaction
 
 
 @physical_assets_router.post(
@@ -301,18 +277,10 @@ def sell_asset(
             detail="This endpoint is for sell transactions only"
         )
 
-    try:
-        new_transaction = create_asset_transaction(
-            db=db, ledger_id=ledger_id, transaction_data=transaction
-        )
-        return new_transaction
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error processing sell transaction: {str(e)}",
-        )
+    new_transaction = create_asset_transaction(
+        db=db, ledger_id=ledger_id, transaction_data=transaction
+    )
+    return new_transaction
 
 
 @physical_assets_router.get(
@@ -378,16 +346,8 @@ def delete_asset_transaction_endpoint(
     if asset_transaction is None or asset_transaction.ledger_id != ledger_id:  # type: ignore
         raise HTTPException(status_code=404, detail="Asset transaction not found")
 
-    try:
-        delete_asset_transaction(db=db, asset_transaction_id=asset_transaction_id)
-        return {"message": "Asset transaction deleted successfully"}
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error deleting asset transaction: {str(e)}",
-        )
+    delete_asset_transaction(db=db, asset_transaction_id=asset_transaction_id)
+    return {"message": "Asset transaction deleted successfully"}
 
 
 @physical_assets_router.patch(
@@ -409,15 +369,6 @@ def update_asset_transaction_endpoint(
     if asset_transaction is None or asset_transaction.ledger_id != ledger_id:  # type: ignore
         raise HTTPException(status_code=404, detail="Asset transaction not found")
 
-    try:
-        updated_transaction = update_asset_transaction(
-            db=db, asset_transaction_id=asset_transaction_id, update_data=transaction_update
-        )
-        return updated_transaction
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error updating asset transaction: {str(e)}",
-        )
+    return update_asset_transaction(
+        db=db, asset_transaction_id=asset_transaction_id, update_data=transaction_update
+    )

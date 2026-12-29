@@ -6,6 +6,8 @@ from sqlalchemy import func
 from fastapi import HTTPException, status
 
 from app.models.model import Amc, MutualFund
+from app.database.unit_of_work import flush_and_expire
+from app.repositories.locks import lock_counters, require_locked
 from app.schemas import mutual_funds_schema
 
 
@@ -108,7 +110,7 @@ def update_mutual_fund_nav(
     db: Session, mutual_fund_id: int, nav_update: mutual_funds_schema.MutualFundNavUpdate
 ) -> MutualFund:
     """Update the latest NAV for a mutual fund and recalculate current value."""
-    db_fund = db.query(MutualFund).filter(MutualFund.mutual_fund_id == mutual_fund_id).first()
+    db_fund = lock_counters(db, fund_ids=[mutual_fund_id]).funds.get(mutual_fund_id)
     if not db_fund:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Mutual fund not found"
@@ -120,8 +122,7 @@ def update_mutual_fund_nav(
     db_fund.current_value = db_fund.total_units * nav_decimal  # type: ignore
     db_fund.updated_at = datetime.now(timezone.utc)  # type: ignore
 
-    db.commit()
-    db.refresh(db_fund)
+    flush_and_expire(db)
     return db_fund
 
 
@@ -130,8 +131,9 @@ def apply_fund_change(fund: MutualFund, units_change: Decimal, cost_change: Deci
 
     The average cost is always total_invested_cash / total_units. It is never
     worked out from the stored average, whose 4-decimal rounding would pile up.
-    Does not commit, so that a refused trade or delete leaves nothing behind.
+    The caller holds the fund's lock (``lock_counters``).
     """
+    require_locked(fund)
     units = fund.total_units + units_change
     if units < 0:  # type: ignore[reportGeneralTypeIssues]
         raise HTTPException(
@@ -160,8 +162,11 @@ def bulk_update_mutual_fund_navs(
 
     Returns:
         List of mutual_fund_ids that were successfully updated
+
+    Does not commit: a caller outside a request (the nightly job) must.
     """
     updated_ids = []
+    funds = lock_counters(db, fund_ids=[u.mutual_fund_id for u in nav_updates]).funds
 
     for update_data in nav_updates:
         try:
@@ -172,10 +177,7 @@ def bulk_update_mutual_fund_navs(
             # Convert nav_date string to datetime object
             nav_date = datetime.strptime(nav_date_str, "%d-%m-%Y").replace(tzinfo=timezone.utc)
 
-            db_fund = db.query(MutualFund).filter(
-                MutualFund.mutual_fund_id == mutual_fund_id
-            ).first()
-
+            db_fund = funds.get(mutual_fund_id)
             if not db_fund:
                 continue  # Skip if fund not found
 
@@ -191,8 +193,7 @@ def bulk_update_mutual_fund_navs(
             # Skip invalid update data
             continue
 
-    if updated_ids:
-        db.commit()
+    db.flush()
 
     return updated_ids
 
@@ -233,7 +234,9 @@ def get_mutual_fund_owner_suggestions(
 
 def delete_mutual_fund(db: Session, mutual_fund_id: int) -> None:
     """Delete a mutual fund if it has zero units."""
-    db_fund = db.query(MutualFund).filter(MutualFund.mutual_fund_id == mutual_fund_id).first()
+    db_fund = lock_counters(db, fund_ids=[mutual_fund_id], for_delete=True).funds.get(
+        mutual_fund_id
+    )
     if not db_fund:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Mutual fund not found"
@@ -246,7 +249,5 @@ def delete_mutual_fund(db: Session, mutual_fund_id: int) -> None:
             detail="Cannot delete mutual fund with remaining units. Redeem all units first.",
         )
 
-
-
     db.delete(db_fund)
-    db.commit()
+    db.flush()

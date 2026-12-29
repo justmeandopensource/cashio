@@ -233,6 +233,7 @@ async def _process_ledger(
         def _persist() -> int:
             with SessionLocal() as write_db:
                 ids = bulk_update_mutual_fund_navs(write_db, update_items)
+                write_db.commit()  # not a request, so unit_of_work does not
                 return len(ids)
 
         updated_count = await loop.run_in_executor(None, _persist)

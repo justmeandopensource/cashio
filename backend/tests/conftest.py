@@ -133,8 +133,8 @@ def _reset_process_state() -> None:
 
 @pytest.fixture(autouse=True)
 def _isolate(request, db):
-    """Every test starts on empty tables with ids restarted. The app commits
-    several times per request, so rolling a test back is not possible;
+    """Every test starts on empty tables with ids restarted. Every request
+    commits its own transaction, so rolling a test back is not possible;
     emptying the tables is (see ``Db.reset``).
 
     A module marked ``shared_db`` builds its data once (module fixture) and

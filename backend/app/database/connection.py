@@ -9,7 +9,10 @@ engine = create_engine(
     max_overflow=10,
     pool_pre_ping=True,
     pool_recycle=1800,
-    connect_args={"connect_timeout": 10},
+    connect_args={
+        "connect_timeout": 10,
+        "options": f"-c lock_timeout={settings.DB_LOCK_TIMEOUT_MS}",
+    },
 )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

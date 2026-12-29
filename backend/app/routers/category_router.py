@@ -1,6 +1,6 @@
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.database.connection import get_db
@@ -42,18 +42,9 @@ def create_category(
     user: user_schema.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    try:
-        new_category = category_crud.create_category(
-            db=db, user_id=user.user_id, category=category
-        )
-        return new_category
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An error occurred while creating the category.",
-        )
+    return category_crud.create_category(
+        db=db, user_id=user.user_id, category=category
+    )
 
 
 @category_router.get(

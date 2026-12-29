@@ -8,6 +8,9 @@ from fastapi import HTTPException, status
 from app.models.model import MfTransaction, MutualFund, Transaction, TransactionSplit, Account, Category
 from app.repositories import account_crud
 from app.repositories.transaction_crud import _money, book_on_account
+from app.database.unit_of_work import flush_and_expire
+from app.repositories.locks import (lock_counters, lock_mf_transactions,
+                                    lock_transactions)
 from app.schemas import mutual_funds_schema
 
 
@@ -139,6 +142,8 @@ def create_mf_transaction(
             else:  # sell
                 total_amount = amount_excluding_charges - other_charges
 
+            fund = _lock_for_trade(db, transaction_data)
+
             # Validate sufficient units for sell transactions BEFORE creating financial transactions
             if transaction_data.transaction_type == "sell":
                 if fund.total_units < units:  # type: ignore
@@ -191,8 +196,7 @@ def create_mf_transaction(
                 is_split=has_charges,
             )
             db.add(financial_transaction)
-            db.commit()
-            db.refresh(financial_transaction)
+            db.flush()
             financial_transaction_id = financial_transaction.transaction_id
 
             # Create splits if charges exist
@@ -235,8 +239,6 @@ def create_mf_transaction(
             # Update account balance once with total/net amount
             book_on_account(account, transaction_credit, transaction_debit)
 
-            db.commit()
-
             # Update the fund. external_cash_invested leaves switches out, so a
             # sell of units that came from a switch must not take it below 0.
             if transaction_data.transaction_type == "buy":
@@ -268,6 +270,7 @@ def create_mf_transaction(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Cannot switch to the same fund",
                 )
+            fund = _lock_for_trade(db, transaction_data)
             # Use exact comparison since we now use Decimal arithmetic
             if fund.total_units < units:  # type: ignore
                 raise HTTPException(
@@ -297,6 +300,7 @@ def create_mf_transaction(
                     detail="Cannot switch from the same fund",
                 )
 
+            fund = _lock_for_trade(db, transaction_data)
             # The units arrive at what they were worth, not at the source's cost.
             cost_basis_of_units_sold = amount_excluding_charges
             apply_fund_change(fund, units, cost_basis_of_units_sold)
@@ -322,10 +326,81 @@ def create_mf_transaction(
         cost_basis_of_units_sold=cost_basis_of_units_sold,
     )
     db.add(db_transaction)
-    db.commit()
-    db.refresh(db_transaction)
+    flush_and_expire(db)
 
     return db_transaction
+
+
+def _lock_for_trade(
+    db: Session, data: mutual_funds_schema.MfTransactionCreate
+) -> MutualFund:
+    """Lock the trade's account and funds, and return its own fund as it is now.
+
+    A switch already holds both funds, so there this only looks the fund up.
+    """
+    fund = lock_counters(
+        db,
+        account_ids=[data.account_id if data.transaction_type in ("buy", "sell") else None],
+        fund_ids=[data.mutual_fund_id, data.target_fund_id],
+    ).funds.get(data.mutual_fund_id)
+    if fund is None:  # deleted since it was checked
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Mutual fund not found"
+        )
+    return fund
+
+
+def create_mf_switch(
+    db: Session, ledger_id: int, switch_data: mutual_funds_schema.MfSwitchCreate
+) -> list[MfTransaction]:
+    """Move units from one fund to another: a switch_out row and a switch_in
+    row, linked to each other. Returns them in that order."""
+    source_id = switch_data.source_mutual_fund_id
+    target_id = switch_data.target_mutual_fund_id
+    for fund_id, side in ((source_id, "Source"), (target_id, "Target")):
+        in_ledger = (
+            db.query(MutualFund.mutual_fund_id)
+            .filter(MutualFund.mutual_fund_id == fund_id, MutualFund.ledger_id == ledger_id)
+            .first()
+        )
+        if in_ledger is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail=f"{side} mutual fund not found"
+            )
+    if source_id == target_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot switch to the same fund"
+        )
+    source_units, source_amount = round_trade(switch_data.source_units, switch_data.source_amount)
+    target_units, target_amount = round_trade(switch_data.target_units, switch_data.target_amount)
+
+    lock_counters(db, fund_ids=[source_id, target_id])
+
+    def side(kind, fund_id, other_id, units, amount):
+        # No account: a switch moves no cash. create_mf_transaction works out
+        # the NAV and the cost basis itself.
+        return create_mf_transaction(
+            db,
+            ledger_id,
+            mutual_funds_schema.MfTransactionCreate(
+                mutual_fund_id=fund_id,
+                transaction_type=kind,
+                units=units,
+                nav_per_unit=amount / units,
+                amount_excluding_charges=amount,
+                other_charges=Decimal("0"),
+                target_fund_id=other_id,
+                transaction_date=switch_data.transaction_date,
+                notes=switch_data.notes,
+            ),
+        )
+
+    switch_out = side("switch_out", source_id, target_id, source_units, source_amount)
+    switch_in = side("switch_in", target_id, source_id, target_units, target_amount)
+    switch_out.linked_transaction_id = switch_in.mf_transaction_id
+    switch_in.linked_transaction_id = switch_out.mf_transaction_id
+    flush_and_expire(db)
+    return [switch_out, switch_in]
 
 
 def get_mf_transactions_by_fund_id(db: Session, mutual_fund_id: int) -> list[MfTransaction]:
@@ -357,7 +432,7 @@ def update_mf_transaction(
     db: Session, mf_transaction_id: int, update_data: mutual_funds_schema.MfTransactionUpdate
 ) -> MfTransaction:
     """Update MF transaction notes."""
-    db_transaction = db.query(MfTransaction).filter(MfTransaction.mf_transaction_id == mf_transaction_id).first()
+    db_transaction = lock_mf_transactions(db, [mf_transaction_id]).get(mf_transaction_id)
     if not db_transaction:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="MF transaction not found"
@@ -368,21 +443,7 @@ def update_mf_transaction(
         # Also update the linked financial transaction if it exists
         # The financial transaction notes are auto-generated and should not be updated here.
 
-    db.commit()
-    db.refresh(db_transaction)
-    return db_transaction
-
-
-def update_mf_transaction_linked_id(db: Session, mf_transaction_id: int, linked_id: int) -> MfTransaction:
-    """Update the linked_transaction_id for an MF transaction."""
-    db_transaction = db.query(MfTransaction).filter(MfTransaction.mf_transaction_id == mf_transaction_id).first()
-    if not db_transaction:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="MF transaction not found"
-        )
-    db_transaction.linked_transaction_id = linked_id  # type: ignore
-    db.commit()
-    db.refresh(db_transaction)
+    flush_and_expire(db)
     return db_transaction
 
 
@@ -438,13 +499,26 @@ def _revert_nav(db: Session, fund: MutualFund, row: MfTransaction) -> None:
 def delete_mf_transaction(db: Session, mf_transaction_id: int) -> None:
     """Delete an MF transaction and its linked financial transaction, reversing fund balances.
 
-    One commit at the end: a refusal on either side of a switch changes nothing.
+    Deleting either side of a switch deletes both.
     """
-    db_transaction = db.query(MfTransaction).filter(MfTransaction.mf_transaction_id == mf_transaction_id).first()
+    db_transaction = get_mf_transaction_by_id(db, mf_transaction_id)
+    linked_id = db_transaction.linked_transaction_id if db_transaction else None
+    rows = lock_mf_transactions(db, [mf_transaction_id, linked_id], for_delete=True)
+    db_transaction = rows.get(mf_transaction_id)
     if not db_transaction:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="MF transaction not found"
         )
+    legs = lock_transactions(
+        db,
+        [db_transaction.financial_transaction_id, db_transaction.linked_charge_transaction_id],
+        for_delete=True,
+    )
+    lock_counters(
+        db,
+        account_ids=[leg.account_id for leg in legs.values()],
+        fund_ids=[row.mutual_fund_id for row in rows.values()],
+    )
 
     from app.repositories.mutual_fund_crud import get_mutual_fund_by_id
 
@@ -502,4 +576,4 @@ def delete_mf_transaction(db: Session, mf_transaction_id: int) -> None:
 
     # Delete MF transaction
     db.delete(db_transaction)
-    db.commit()
+    db.flush()

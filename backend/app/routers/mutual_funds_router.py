@@ -27,8 +27,8 @@ from app.repositories.mutual_fund_crud import (
     get_mutual_fund_owner_suggestions,
 )
 from app.repositories.mf_transaction_crud import (
+    create_mf_switch,
     create_mf_transaction,
-    round_trade,
     get_mf_transactions_by_fund_id,
     get_mf_transactions_by_ledger_id,
     update_mf_transaction,
@@ -59,18 +59,10 @@ def create_amc(
     db: Session = Depends(get_db),
 ):
     """Create a new AMC for a ledger."""
-    try:
-        new_amc = create_amc_repo(
-            db=db, ledger_id=ledger_id, amc=amc
-        )
-        return new_amc
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error creating AMC: {str(e)}",
-        )
+    new_amc = create_amc_repo(
+        db=db, ledger_id=ledger_id, amc=amc
+    )
+    return new_amc
 
 
 @mutual_funds_router.get(
@@ -145,18 +137,10 @@ def create_mutual_fund(
     db: Session = Depends(get_db),
 ):
     """Create a new mutual fund for a ledger."""
-    try:
-        new_fund = create_mutual_fund_repo(
-            db=db, ledger_id=ledger_id, fund=fund
-        )
-        return new_fund
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error creating mutual fund: {str(e)}",
-        )
+    new_fund = create_mutual_fund_repo(
+        db=db, ledger_id=ledger_id, fund=fund
+    )
+    return new_fund
 
 
 @mutual_funds_router.get(
@@ -341,18 +325,10 @@ def buy_mutual_fund(
             detail="This endpoint is for buy transactions only"
         )
 
-    try:
-        new_transaction = create_mf_transaction(
-            db=db, ledger_id=ledger_id, transaction_data=transaction
-        )
-        return new_transaction
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error processing buy transaction: {str(e)}",
-        )
+    new_transaction = create_mf_transaction(
+        db=db, ledger_id=ledger_id, transaction_data=transaction
+    )
+    return new_transaction
 
 
 @mutual_funds_router.post(
@@ -374,18 +350,10 @@ def sell_mutual_fund(
             detail="This endpoint is for sell transactions only"
         )
 
-    try:
-        new_transaction = create_mf_transaction(
-            db=db, ledger_id=ledger_id, transaction_data=transaction
-        )
-        return new_transaction
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error processing sell transaction: {str(e)}",
-        )
+    new_transaction = create_mf_transaction(
+        db=db, ledger_id=ledger_id, transaction_data=transaction
+    )
+    return new_transaction
 
 
 
@@ -401,73 +369,7 @@ def switch_mutual_fund_units(
     db: Session = Depends(get_db),
 ):
     """Switch mutual fund units from one fund to another."""
-    source_fund = get_mutual_fund_by_id(db, switch_data.source_mutual_fund_id)
-    target_fund = get_mutual_fund_by_id(db, switch_data.target_mutual_fund_id)
-
-    if source_fund is None or source_fund.ledger_id != ledger_id:  # type: ignore
-        raise HTTPException(status_code=404, detail="Source mutual fund not found")
-    if target_fund is None or target_fund.ledger_id != ledger_id:  # type: ignore
-        raise HTTPException(status_code=404, detail="Target mutual fund not found")
-    if source_fund.mutual_fund_id == target_fund.mutual_fund_id:  # type: ignore
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot switch to the same fund",
-        )
-
-    # Check both sides before writing either: the two rows are committed one
-    # after the other, so a refusal of the second would leave half a switch.
-    source_units, source_amount = round_trade(switch_data.source_units, switch_data.source_amount)
-    target_units, target_amount = round_trade(switch_data.target_units, switch_data.target_amount)
-    source_nav = source_amount / source_units
-    target_nav = target_amount / target_units
-
-    # Create switch_out transaction (selling from source fund)
-    switch_out_transaction_data = mutual_funds_schema.MfTransactionCreate(
-        mutual_fund_id=switch_data.source_mutual_fund_id,
-        transaction_type="switch_out",
-        units=source_units,
-        nav_per_unit=source_nav,
-        amount_excluding_charges=source_amount,
-        other_charges=Decimal('0'),
-        expense_category_id=None,
-        account_id=None,  # No direct account involvement for switch
-        target_fund_id=switch_data.target_mutual_fund_id,
-        transaction_date=switch_data.transaction_date,
-        notes=switch_data.notes,
-        to_nav=target_nav, # This is not used in switch_out logic, but kept for schema consistency
-        # linked_transaction_id will be set after both transactions are created
-    )
-    switch_out_transaction = create_mf_transaction(
-        db=db, ledger_id=ledger_id, transaction_data=switch_out_transaction_data
-    )
-
-    # Create switch_in transaction (buying into target fund)
-    switch_in_transaction_data = mutual_funds_schema.MfTransactionCreate(
-        mutual_fund_id=switch_data.target_mutual_fund_id,
-        transaction_type="switch_in",
-        units=target_units,
-        nav_per_unit=target_nav,
-        amount_excluding_charges=target_amount,
-        other_charges=Decimal('0'),
-        expense_category_id=None,
-        account_id=None,  # No direct account involvement for switch
-        target_fund_id=switch_data.source_mutual_fund_id,
-        transaction_date=switch_data.transaction_date,
-        notes=switch_data.notes,
-        to_nav=source_nav, # This is not used in switch_in logic, but kept for schema consistency
-        # linked_transaction_id will be set after both transactions are created
-        cost_basis_of_units_sold=target_amount # Use target amount as cost basis for target fund
-    )
-    switch_in_transaction = create_mf_transaction(
-        db=db, ledger_id=ledger_id, transaction_data=switch_in_transaction_data
-    )
-
-    # Now link the two transactions
-    from app.repositories.mf_transaction_crud import update_mf_transaction_linked_id
-    update_mf_transaction_linked_id(db, switch_out_transaction.mf_transaction_id, switch_in_transaction.mf_transaction_id)  # type: ignore
-    update_mf_transaction_linked_id(db, switch_in_transaction.mf_transaction_id, switch_out_transaction.mf_transaction_id)  # type: ignore
-
-    return [switch_out_transaction, switch_in_transaction]
+    return create_mf_switch(db=db, ledger_id=ledger_id, switch_data=switch_data)
 
 
 @mutual_funds_router.get(
@@ -537,16 +439,8 @@ def delete_mf_transaction_endpoint(
     if transaction is None or transaction.ledger_id != ledger_id:  # type: ignore
         raise HTTPException(status_code=404, detail="MF transaction not found")
 
-    try:
-        delete_mf_transaction(db=db, mf_transaction_id=transaction_id)
-        return {"message": "MF transaction deleted successfully"}
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error deleting MF transaction: {str(e)}",
-        )
+    delete_mf_transaction(db=db, mf_transaction_id=transaction_id)
+    return {"message": "MF transaction deleted successfully"}
 
 
 @mutual_funds_router.patch(
@@ -568,18 +462,10 @@ def update_mf_transaction_endpoint(
     if transaction is None or transaction.ledger_id != ledger_id:  # type: ignore
         raise HTTPException(status_code=404, detail="MF transaction not found")
 
-    try:
-        updated_transaction = update_mf_transaction(
-            db=db, mf_transaction_id=transaction_id, update_data=transaction_update
-        )
-        return updated_transaction
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error updating MF transaction: {str(e)}",
-        )
+    updated_transaction = update_mf_transaction(
+        db=db, mf_transaction_id=transaction_id, update_data=transaction_update
+    )
+    return updated_transaction
 
 
 # Bulk NAV Operations Endpoints
@@ -644,35 +530,26 @@ def bulk_update_nav(
     db: Session = Depends(get_db),
 ):
     """Bulk update NAV for multiple mutual funds."""
-    try:
-        # Validate that all funds belong to this ledger
-        fund_ids = [update.mutual_fund_id for update in request.updates]
-        funds = db.query(MutualFund).filter(
-            MutualFund.mutual_fund_id.in_(fund_ids),
-            MutualFund.ledger_id == ledger_id
-        ).all()
+    # Validate that all funds belong to this ledger
+    fund_ids = [update.mutual_fund_id for update in request.updates]
+    funds = db.query(MutualFund).filter(
+        MutualFund.mutual_fund_id.in_(fund_ids),
+        MutualFund.ledger_id == ledger_id
+    ).all()
 
-        if len(funds) != len(fund_ids):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Some mutual funds not found or don't belong to this ledger"
-            )
-
-        # Perform bulk update
-        updated_ids = bulk_update_mutual_fund_navs(db=db, nav_updates=request.updates)
-
-        return mutual_funds_schema.BulkNavUpdateResponse(
-            updated_funds=updated_ids,
-            total_updated=len(updated_ids)
-        )
-
-    except HTTPException as e:
-        raise e
-    except Exception as e:
+    if len(funds) != len(fund_ids):
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error updating NAV data: {str(e)}",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Some mutual funds not found or don't belong to this ledger"
         )
+
+    # Perform bulk update
+    updated_ids = bulk_update_mutual_fund_navs(db=db, nav_updates=request.updates)
+
+    return mutual_funds_schema.BulkNavUpdateResponse(
+        updated_funds=updated_ids,
+        total_updated=len(updated_ids)
+    )
 
 
 @mutual_funds_router.get(

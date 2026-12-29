@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     POSTGRES_DB: str
     POSTGRES_HOST: str
     POSTGRES_PORT: int
+    DB_LOCK_TIMEOUT_MS: int = 5000  # a write waiting longer for a row gets 503
     BACKUP_DIR: str = "./backups"
     MAX_BACKUPS: int = 50
     BACKUP_RETENTION_DAYS: int = 0  # 0 = disabled

@@ -10,6 +10,9 @@ from sqlalchemy.orm import Session, contains_eager, joinedload
 from app.models.model import (Account, AssetTransaction, Category, Ledger,
                               MfTransaction, Tag, Transaction,
                               TransactionSplit, TransactionTag)
+from app.database.unit_of_work import flush_and_expire
+from app.repositories.locks import (lock_counters, lock_transactions,
+                                    lock_transfer_legs, require_locked)
 from app.schemas.transaction_schema import (TransactionCreate,
                                             TransactionSplitResponse,
                                             TransactionUpdate, TransferCreate,
@@ -297,8 +300,10 @@ def book_on_account(
     """Move an account's balance by one cash row, or take that row back out.
 
     An asset account's balance is what you have (a credit raises it); a
-    liability account's is what you owe (a debit raises it). Does not commit.
+    liability account's is what you owe (a debit raises it). The caller holds
+    the account's lock (``lock_counters``).
     """
+    require_locked(account)
     change = credit - debit
     if account.type == "liability":  # type: ignore[reportGeneralTypeIssues]
         change = -change
@@ -418,9 +423,9 @@ def create_transaction(db: Session, transaction: TransactionCreate):
     Writes the link flags as given; API callers must go through
     create_income_or_expense (or the transfer/asset code), never here.
     """
-    # Fetch the account to update its balance
-    account = (
-        db.query(Account).filter(Account.account_id == transaction.account_id).first()
+    # Locked here for a plain row; transfers and asset trades already hold it.
+    account = lock_counters(db, account_ids=[transaction.account_id]).accounts.get(
+        transaction.account_id
     )
     if not account:
         raise HTTPException(
@@ -515,9 +520,7 @@ def create_transaction(db: Session, transaction: TransactionCreate):
             )
             db.add(db_transaction_tag)
 
-    # Single commit for the entire operation
-    db.commit()
-    db.refresh(db_transaction)
+    flush_and_expire(db)
 
     return db_transaction
 
@@ -652,6 +655,10 @@ def create_transfer_transaction(db: Session, transfer: TransferCreate, user_id: 
         )
     if has_fee:
         _validate_fee_category(db, transfer.fee_category_id, user_id)  # type: ignore[arg-type]
+
+    lock_counters(
+        db, account_ids=[transfer.source_account_id, transfer.destination_account_id]
+    )
 
     # Create expense transaction on source account
     transferOut = TransactionCreate(
@@ -897,6 +904,22 @@ def update_transfer_transaction(
             detail="Source or destination account does not belong to the user",
         )
 
+    # Lock both legs, then the accounts they are on now and will move to.
+    if len(lock_transfer_legs(db, transfer_id)) != 2:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Transfer transactions not found or incomplete",
+        )
+    lock_counters(
+        db,
+        account_ids=[
+            source_tx.account_id,
+            destination_tx.account_id,
+            transfer_update.source_account_id,
+            transfer_update.destination_account_id,
+        ],
+    )
+
     existing = get_transfer_fee_parts(db, source_tx)
 
     # A transfer with a fee can only be updated by a request that states the
@@ -1014,9 +1037,7 @@ def update_transfer_transaction(
     update_account_balance(db, source_tx)
     update_account_balance(db, destination_tx)
 
-    db.commit()
-    db.refresh(source_tx)
-    db.refresh(destination_tx)
+    db.flush()
 
     return {"message": "Transfer updated successfully"}
 
@@ -1031,16 +1052,20 @@ def delete_transaction(
 
     # If it's a transfer transaction, fetch the associated transaction
     if transaction.is_transfer is True:
-        transfer_transactions = (
-            db.query(Transaction)
-            .filter(Transaction.transfer_id == transaction.transfer_id)
-            .all()
+        transfer_transactions = lock_transfer_legs(
+            db, transaction.transfer_id, for_delete=True
         )
+        if not transfer_transactions:  # another request deleted it first
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail=TRANSACTION_NOT_IN_LEDGER
+            )
         if len(transfer_transactions) != 2:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid transfer transaction",
             )
+
+        lock_counters(db, account_ids=[t.account_id for t in transfer_transactions])
 
         # Delete both transactions
         for trans in transfer_transactions:
@@ -1048,12 +1073,16 @@ def delete_transaction(
             update_account_balance(db, trans, reverse=True)
             db.delete(trans)
     else:
+        if not lock_transactions(db, [transaction_id], for_delete=True):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail=TRANSACTION_NOT_IN_LEDGER
+            )
+        lock_counters(db, account_ids=[transaction.account_id])
         # Update account balance
         update_account_balance(db, transaction, reverse=True)
         db.delete(transaction)
 
-    # Commit the changes
-    db.commit()
+    db.flush()
 
     return {"message": "Transaction deleted successfully"}
 
@@ -1068,6 +1097,7 @@ def update_account_balance(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Account not found"
         )
+    require_locked(account)
 
     # Determine the transaction type based on credit and debit values
     # type: ignore
@@ -1677,6 +1707,22 @@ def update_transaction(
     """
     db_transaction = get_transaction_in_ledger(db, transaction_id, ledger_id, user_id)
     _refuse_linked_leg(db, db_transaction, ledger_id)
+    # Lock the row, then its account and the one it may move to. Everything
+    # below reads the reloaded values. An account outside the ledger is
+    # refused further down, so it is not locked.
+    if not lock_transactions(db, [transaction_id]):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=TRANSACTION_NOT_IN_LEDGER
+        )
+    moving_to = (
+        db.query(Account.account_id)
+        .filter(
+            Account.account_id == transaction_update.account_id,
+            Account.ledger_id == ledger_id,
+        )
+        .scalar()
+    )
+    lock_counters(db, account_ids=[db_transaction.account_id, moving_to])
     account = db_transaction.account
 
     update_data = transaction_update.model_dump(exclude_unset=True)
@@ -1821,7 +1867,6 @@ def update_transaction(
     # Apply the impact of the updated transaction on the account balance
     update_account_balance(db, db_transaction)
 
-    db.commit()
-    db.refresh(db_transaction)
+    flush_and_expire(db)
 
     return db_transaction

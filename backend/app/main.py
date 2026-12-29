@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 import structlog
 import uvicorn
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.database.migrate import MigrationError, check_at_head, upgrade_database
+from app.database.unit_of_work import unit_of_work
 from app.logging_config import configure_logging
 from app.maintenance import MaintenanceGateMiddleware
 from app.rate_limit import limiter
@@ -73,7 +74,13 @@ async def lifespan(app: FastAPI):
     logger.info("app_shutdown")
 
 
-app = FastAPI(version=__version__, lifespan=lifespan)
+# unit_of_work commits or rolls back each request's transaction before the
+# response is sent; that needs the function scope (see its docstring).
+app = FastAPI(
+    version=__version__,
+    lifespan=lifespan,
+    dependencies=[Depends(unit_of_work, scope="function")],
+)
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
@@ -98,8 +105,24 @@ async def integrity_error_handler(request: Request, exc: IntegrityError):
     )
 
 
+# lock_not_available (lock_timeout), deadlock_detected, serialization_failure
+_CONFLICT_CODES = frozenset({"55P03", "40P01", "40001"})
+
+
 @app.exception_handler(OperationalError)
 async def operational_error_handler(request: Request, exc: OperationalError):
+    if getattr(exc.orig, "pgcode", None) in _CONFLICT_CODES:
+        logger.warning("db_lock_conflict", path=request.url.path, detail=str(exc.orig))
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": (
+                    "Another request is changing the same data. "
+                    "Nothing was changed; try again."
+                )
+            },
+            headers={"Retry-After": "1"},
+        )
     logger.error("db_operational_error", detail=str(exc.orig))
     return JSONResponse(
         status_code=503,

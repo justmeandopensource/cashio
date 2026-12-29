@@ -6,6 +6,8 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.models.model import PhysicalAsset, AssetType, AssetTransaction
+from app.database.unit_of_work import flush_and_expire
+from app.repositories.locks import lock_counters, require_locked
 from app.schemas.physical_assets_schema import PhysicalAssetCreate, PhysicalAssetUpdate, PhysicalAssetPriceUpdate
 
 
@@ -133,7 +135,7 @@ def update_physical_asset(db: Session, physical_asset_id: int, asset_update: Phy
 
 def update_physical_asset_price(db: Session, physical_asset_id: int, price_update: PhysicalAssetPriceUpdate) -> PhysicalAsset:
     """Update the latest price for a physical asset and recalculate current value."""
-    db_asset = db.query(PhysicalAsset).filter(PhysicalAsset.physical_asset_id == physical_asset_id).first()
+    db_asset = lock_counters(db, asset_ids=[physical_asset_id]).assets.get(physical_asset_id)
 
     if not db_asset:
         raise HTTPException(
@@ -147,14 +149,15 @@ def update_physical_asset_price(db: Session, physical_asset_id: int, price_updat
     db_asset.last_price_update = datetime.now(timezone.utc)  # type: ignore
     db_asset.updated_at = datetime.now(timezone.utc)  # type: ignore
 
-    db.commit()
-    db.refresh(db_asset)
+    flush_and_expire(db)
     return db_asset
 
 
 def delete_physical_asset(db: Session, physical_asset_id: int) -> bool:
     """Delete a physical asset if it has no transactions."""
-    db_asset = db.query(PhysicalAsset).filter(PhysicalAsset.physical_asset_id == physical_asset_id).first()
+    db_asset = lock_counters(db, asset_ids=[physical_asset_id], for_delete=True).assets.get(
+        physical_asset_id
+    )
 
     if not db_asset:
         raise HTTPException(
@@ -174,12 +177,13 @@ def delete_physical_asset(db: Session, physical_asset_id: int) -> bool:
         )
 
     db.delete(db_asset)
-    db.commit()
+    db.flush()
     return True
 
 
 def update_asset_quantities_and_costs(db: Session, physical_asset_id: int, quantity_change: Decimal, total_cost: Decimal, price_per_unit: Optional[Decimal] = None) -> PhysicalAsset:
-    """Update asset quantities and average costs after a transaction."""
+    """Update asset quantities and average costs after a transaction. The
+    caller holds the asset's lock (``lock_counters``)."""
     db_asset = db.query(PhysicalAsset).filter(PhysicalAsset.physical_asset_id == physical_asset_id).first()
 
     if not db_asset:
@@ -188,6 +192,7 @@ def update_asset_quantities_and_costs(db: Session, physical_asset_id: int, quant
             detail="Physical asset not found"
         )
 
+    require_locked(db_asset)
     new_quantity = db_asset.total_quantity + quantity_change
 
     if new_quantity < 0:  # type: ignore
@@ -220,6 +225,5 @@ def update_asset_quantities_and_costs(db: Session, physical_asset_id: int, quant
     db_asset.current_value = new_quantity * db_asset.latest_price_per_unit  # type: ignore
     db_asset.updated_at = datetime.now(timezone.utc)  # type: ignore
 
-    db.commit()
-    db.refresh(db_asset)
+    db.flush()
     return db_asset

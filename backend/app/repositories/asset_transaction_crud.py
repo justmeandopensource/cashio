@@ -6,6 +6,9 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.model import AssetTransaction, PhysicalAsset, Account, Transaction
+from app.database.unit_of_work import flush_and_expire
+from app.repositories.locks import (lock_asset_transactions, lock_counters,
+                                    lock_transactions)
 from app.repositories.transaction_crud import book_on_account
 from app.schemas.physical_assets_schema import AssetTransactionCreate, AssetTransactionUpdate
 
@@ -39,6 +42,18 @@ def create_asset_transaction(db: Session, ledger_id: int, transaction_data: Asse
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid account_id: Account not found or doesn't belong to this ledger"
+        )
+
+    # The checks below need the current balance and quantity.
+    locked = lock_counters(
+        db,
+        account_ids=[transaction_data.account_id],
+        asset_ids=[transaction_data.physical_asset_id],
+    )
+    if not locked.assets:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid physical_asset_id: Physical asset not found or doesn't belong to this ledger"
         )
 
     # Calculate total amount
@@ -104,8 +119,7 @@ def create_asset_transaction(db: Session, ledger_id: int, transaction_data: Asse
         price_per_unit=Decimal(str(transaction_data.price_per_unit))
     )
 
-    db.commit()
-    db.refresh(db_transaction)
+    flush_and_expire(db)
     return db_transaction
 
 
@@ -182,7 +196,7 @@ def get_asset_transaction_by_id(db: Session, asset_transaction_id: int) -> Optio
 
 def update_asset_transaction(db: Session, asset_transaction_id: int, update_data: AssetTransactionUpdate) -> AssetTransaction:
     """Update an asset transaction."""
-    db_transaction = db.query(AssetTransaction).filter(AssetTransaction.asset_transaction_id == asset_transaction_id).first()
+    db_transaction = lock_asset_transactions(db, [asset_transaction_id]).get(asset_transaction_id)
 
     if not db_transaction:
         raise HTTPException(
@@ -194,8 +208,7 @@ def update_asset_transaction(db: Session, asset_transaction_id: int, update_data
     if update_data.notes is not None:
         db_transaction.notes = update_data.notes
 
-    db.commit()
-    db.refresh(db_transaction)
+    flush_and_expire(db)
     return db_transaction
 
 
@@ -204,7 +217,9 @@ def delete_asset_transaction(db: Session, asset_transaction_id: int) -> bool:
     Delete an asset transaction and its linked financial transaction.
     This function recalculates the asset's state from scratch to ensure consistency.
     """
-    db_transaction = db.query(AssetTransaction).options(joinedload(AssetTransaction.account)).filter(AssetTransaction.asset_transaction_id == asset_transaction_id).first()
+    db_transaction = lock_asset_transactions(db, [asset_transaction_id], for_delete=True).get(
+        asset_transaction_id
+    )
 
     if not db_transaction:
         raise HTTPException(
@@ -214,7 +229,11 @@ def delete_asset_transaction(db: Session, asset_transaction_id: int) -> bool:
 
     physical_asset_id = db_transaction.physical_asset_id
     financial_transaction_id = db_transaction.financial_transaction_id
-    account = db_transaction.account
+    lock_transactions(db, [financial_transaction_id], for_delete=True)
+    locked = lock_counters(
+        db, account_ids=[db_transaction.account_id], asset_ids=[physical_asset_id]
+    )
+    account = locked.accounts.get(db_transaction.account_id)
 
     # --- Step 1: Delete the transactions ---
     # Delete the linked financial transaction first to avoid FK constraints
@@ -230,7 +249,6 @@ def delete_asset_transaction(db: Session, asset_transaction_id: int) -> bool:
     physical_asset = db.query(PhysicalAsset).filter(PhysicalAsset.physical_asset_id == physical_asset_id).first()
     if not physical_asset:
         # This should not happen if the transaction existed
-        db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Associated physical asset not found")
 
     remaining_transactions = (
@@ -300,5 +318,5 @@ def delete_asset_transaction(db: Session, asset_transaction_id: int) -> bool:
             reverse=True,
         )
 
-    db.commit()
+    db.flush()
     return True

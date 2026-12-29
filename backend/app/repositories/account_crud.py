@@ -7,6 +7,8 @@ from sqlalchemy import and_, func, select, union_all
 from sqlalchemy.orm import Session, aliased
 
 from app.models.model import Account, Category, Transaction, TransactionSplit
+from app.database.unit_of_work import flush_and_expire
+from app.repositories.locks import lock_counters
 from app.schemas.account_schema import AccountCreate, AccountUpdate
 
 
@@ -99,7 +101,8 @@ def get_account_in_ledger(db: Session, account_id: int, ledger_id: int) -> Accou
 
 
 def update_account(db: Session, account_id: int, account_update: AccountUpdate):
-    db_account = db.query(Account).filter(Account.account_id == account_id).first()
+    # net_balance is worked out from the balance, so it must be the current one.
+    db_account = lock_counters(db, account_ids=[account_id]).accounts.get(account_id)
     if not db_account:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Account not found"
@@ -121,8 +124,7 @@ def update_account(db: Session, account_id: int, account_update: AccountUpdate):
 
     db_account.updated_at = datetime.now()  # type: ignore
 
-    db.commit()
-    db.refresh(db_account)
+    flush_and_expire(db)
     return db_account
 
 
