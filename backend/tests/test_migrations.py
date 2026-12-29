@@ -524,6 +524,34 @@ def test_0002_failing_midway_changes_nothing(at_0001):
     assert all_rows(at_0001) == before_rows
 
 
+# -- revision 0003 -----------------------------------------------------------------------
+
+
+def test_0003_recalculates_drifted_averages_and_nothing_else(at_0001):
+    """Drifted funds get invested / units; funds that are right, sold out or
+    without recorded invested cash stay as they are."""
+    engine = create_engine(scratch_url(at_0001), poolclass=NullPool)
+    with engine.begin() as conn:
+        command.upgrade(migrate._config(conn), "0002")
+    scratch_sql(at_0001, """
+        INSERT INTO mutual_funds (mutual_fund_id, ledger_id, name, amc_id, total_units, average_cost_per_unit,
+                                  latest_nav, current_value, total_realized_gain, total_invested_cash,
+                                  external_cash_invested, created_at, updated_at)
+        SELECT id, 2, 'Fund ' || id, 1, units, average, 20, 0, 1.2345, invested, 5,
+               '2026-01-01 10:00', '2026-01-01 10:00'
+        FROM (VALUES (101, 1897.275, 65.7610, 124794.60), (102, 3, 33.3333, 100),
+                     (103, 0, 7, 0), (104, 10, 12.5, 0)) v (id, units, average, invested)
+    """)
+    select = "SELECT to_jsonb(f) - 'average_cost_per_unit', average_cost_per_unit::text FROM mutual_funds f " \
+             "WHERE mutual_fund_id > 100 ORDER BY mutual_fund_id"
+    before = scratch_sql(at_0001, select)
+    with engine.begin() as conn:
+        command.upgrade(migrate._config(conn), "0003")
+    after = scratch_sql(at_0001, select)
+    assert [row[0] for row in after] == [row[0] for row in before]
+    assert [row[1] for row in after] == ["65.7757", "33.3333", "7.0000", "12.5000"]
+
+
 # -- T6 and T7: refusals -------------------------------------------------------------------
 
 

@@ -173,7 +173,7 @@ docker compose run --rm --no-deps backend python -m app.database.migrate --check
 
 Cashio 26.5.0 introduced the migrations. Older databases carry no schema revision, so the first start on 26.5.0 or later compares the schema with what Cashio 26.4.0 had:
 
-- **It matches** (a database that 26.4.0 created itself, or an older one whose schema is the same as production's was at 26.4.0): it is adopted automatically. A database created by 26.4.0 gets a few small corrections on the way (column defaults and comments, two CHECK constraints, one column type); no data is changed. The later migrations then run as on any other database; the one in 26.5.1 fills creation or update timestamps that are missing, which only very old or hand-edited rows can have.
+- **It matches** (a database that 26.4.0 created itself, or an older one whose schema is the same as production's was at 26.4.0): it is adopted automatically. A database created by 26.4.0 gets a few small corrections on the way (column defaults and comments, two CHECK constraints, one column type); no data is changed. The later migrations then run as on any other database; the one in 26.5.1 fills creation or update timestamps that are missing, which only very old or hand-edited rows can have, and the one in 26.5.3 recalculates each held fund's average cost from its invested cash and units.
 - **It does not match:** the backend refuses to start and lists the differences, for example a missing column. Then either:
   - bring the old database to the 26.4.0 schema by hand, using the listed differences, and start again; or
   - for a development database you do not need, start from an empty one: `./cashio-stack down all`, remove the `postgres_data` volume, and start again.

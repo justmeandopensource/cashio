@@ -28,6 +28,7 @@ from app.repositories.mutual_fund_crud import (
 )
 from app.repositories.mf_transaction_crud import (
     create_mf_transaction,
+    round_trade,
     get_mf_transactions_by_fund_id,
     get_mf_transactions_by_ledger_id,
     update_mf_transaction,
@@ -413,17 +414,20 @@ def switch_mutual_fund_units(
             detail="Cannot switch to the same fund",
         )
 
-    # Calculate NAVs from amounts and units
-    source_nav = switch_data.source_amount / switch_data.source_units
-    target_nav = switch_data.target_amount / switch_data.target_units
+    # Check both sides before writing either: the two rows are committed one
+    # after the other, so a refusal of the second would leave half a switch.
+    source_units, source_amount = round_trade(switch_data.source_units, switch_data.source_amount)
+    target_units, target_amount = round_trade(switch_data.target_units, switch_data.target_amount)
+    source_nav = source_amount / source_units
+    target_nav = target_amount / target_units
 
     # Create switch_out transaction (selling from source fund)
     switch_out_transaction_data = mutual_funds_schema.MfTransactionCreate(
         mutual_fund_id=switch_data.source_mutual_fund_id,
         transaction_type="switch_out",
-        units=switch_data.source_units,
+        units=source_units,
         nav_per_unit=source_nav,
-        amount_excluding_charges=switch_data.source_amount,
+        amount_excluding_charges=source_amount,
         other_charges=Decimal('0'),
         expense_category_id=None,
         account_id=None,  # No direct account involvement for switch
@@ -441,9 +445,9 @@ def switch_mutual_fund_units(
     switch_in_transaction_data = mutual_funds_schema.MfTransactionCreate(
         mutual_fund_id=switch_data.target_mutual_fund_id,
         transaction_type="switch_in",
-        units=switch_data.target_units,
+        units=target_units,
         nav_per_unit=target_nav,
-        amount_excluding_charges=switch_data.target_amount,
+        amount_excluding_charges=target_amount,
         other_charges=Decimal('0'),
         expense_category_id=None,
         account_id=None,  # No direct account involvement for switch
@@ -452,7 +456,7 @@ def switch_mutual_fund_units(
         notes=switch_data.notes,
         to_nav=source_nav, # This is not used in switch_in logic, but kept for schema consistency
         # linked_transaction_id will be set after both transactions are created
-        cost_basis_of_units_sold=Decimal(str(switch_data.target_amount)) # Use target amount as cost basis for target fund
+        cost_basis_of_units_sold=target_amount # Use target amount as cost basis for target fund
     )
     switch_in_transaction = create_mf_transaction(
         db=db, ledger_id=ledger_id, transaction_data=switch_in_transaction_data

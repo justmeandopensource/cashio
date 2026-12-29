@@ -679,20 +679,3 @@ def test_transfer_between_users_shows_in_both_users_reports(full_world, db):
     (finding,) = theirs["findings"]
     (bobs_leg,) = finding["details"]["transaction_ids"]
     assert db.transaction(bobs_leg)["account_id"] == w.bob.account
-
-
-def test_sell_create_delete_cycles_stay_inside_the_tolerance(full_world, db):
-    """Three rounds of sell and delete at an average cost that does not round
-    (33.3333). Units come back exactly. Invested cash and gain keep a residue
-    of about a third of a cent per round (test_known_bugs.py), which the
-    report's tolerance is there to absorb."""
-    w = full_world
-    _buy(w, db, units=3, amount="100.00")
-    for _ in range(3):
-        sell, _leg = _sell(w, db, units=1, amount="40.00")
-        w.api.delete(f"/ledger/{w.uk}/mf-transaction/{sell}")
-    assert report(w.api, w.uk)["summary"]["by_code"] == {}
-    fund = db.fund(w.fund_a)
-    assert fund["total_units"] == D("3.000")
-    assert abs(fund["total_invested_cash"] - D("100")) < D("0.05")
-    assert abs(fund["total_realized_gain"]) < D("0.05")

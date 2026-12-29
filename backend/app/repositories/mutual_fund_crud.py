@@ -125,44 +125,26 @@ def update_mutual_fund_nav(
     return db_fund
 
 
-def update_mutual_fund_balances(
-    db: Session, mutual_fund_id: int, units_change: Decimal, total_amount: Decimal
-) -> MutualFund:
-    """Update mutual fund balances after a transaction."""
-    db_fund = db.query(MutualFund).filter(MutualFund.mutual_fund_id == mutual_fund_id).first()
-    if not db_fund:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Mutual fund not found"
-        )
+def apply_fund_change(fund: MutualFund, units_change: Decimal, cost_change: Decimal) -> None:
+    """Move a fund's units and invested cash by one trade, or take a trade back out.
 
-    # Convert parameters to Decimal for consistent arithmetic
-    units_change = Decimal(str(units_change))  # type: ignore[reportAssignmentType]
-    total_amount = Decimal(str(total_amount))  # type: ignore[reportAssignmentType]
-
-    new_total_units = db_fund.total_units + units_change  # type: ignore[reportOperatorIssue]
-
-    if new_total_units < 0:  # type: ignore[reportGeneralTypeIssues]
+    The average cost is always total_invested_cash / total_units. It is never
+    worked out from the stored average, whose 4-decimal rounding would pile up.
+    Does not commit, so that a refused trade or delete leaves nothing behind.
+    """
+    units = fund.total_units + units_change
+    if units < 0:  # type: ignore[reportGeneralTypeIssues]
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Insufficient units for transaction",
         )
-
-    # Calculate new average cost per unit
-    if new_total_units == 0:  # type: ignore[reportGeneralTypeIssues]
-        new_avg_cost = 0
-    else:
-        current_invested = db_fund.total_units * db_fund.average_cost_per_unit
-        new_invested = current_invested + total_amount  # type: ignore[reportOperatorIssue]
-        new_avg_cost = new_invested / new_total_units
-
-    db_fund.total_units = new_total_units  # type: ignore[reportAttributeAccessIssue]
-    db_fund.average_cost_per_unit = new_avg_cost  # type: ignore[reportAttributeAccessIssue]
-    db_fund.current_value = new_total_units * db_fund.latest_nav  # type: ignore[reportAttributeAccessIssue]
-    db_fund.updated_at = datetime.now(timezone.utc)  # type: ignore[reportAttributeAccessIssue]
-
-    db.commit()
-    db.refresh(db_fund)
-    return db_fund
+    fund.total_units = units  # type: ignore[reportAttributeAccessIssue]
+    fund.total_invested_cash += cost_change  # type: ignore[reportAttributeAccessIssue]
+    fund.average_cost_per_unit = (  # type: ignore[reportAttributeAccessIssue]
+        fund.total_invested_cash / units if units > 0 else Decimal("0")  # type: ignore
+    )
+    fund.current_value = units * fund.latest_nav  # type: ignore[reportAttributeAccessIssue]
+    fund.updated_at = datetime.now(timezone.utc)  # type: ignore[reportAttributeAccessIssue]
 
 
 

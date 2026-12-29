@@ -6,6 +6,7 @@ record in ``mf_transactions``; the fund row keeps running counters. A switch
 is two linked records (switch_out, switch_in) with no cash leg.
 """
 
+from datetime import datetime
 from decimal import Decimal
 
 import pytest
@@ -25,6 +26,11 @@ def _counters(db, fund_id):
         "external": row["external_cash_invested"],
         "gain": row["total_realized_gain"],
     }
+
+
+def _nav_state(db, fund_id):
+    row = db.fund(fund_id)
+    return row["latest_nav"], row["last_nav_update"], row["current_value"]
 
 
 def _leg(db, mf_transaction_id):
@@ -362,8 +368,47 @@ def test_delete_switch_by_either_row_removes_both(mf_world, db, side):
     a, b = _counters(db, w.fund_a), _counters(db, w.fund_b)
     assert (a["units"], a["invested"], a["gain"], a["avg"]) == (
         D("100.000"), D("1000.0000"), D("0.0000"), D("10.0000"))
-    # B's average cost is not asserted here: see test_known_bugs.py.
-    assert (b["units"], b["invested"], b["gain"]) == (D("50.000"), D("1000.0000"), D("0.0000"))
+    assert (b["units"], b["invested"], b["gain"], b["avg"]) == (
+        D("50.000"), D("1000.0000"), D("0.0000"), D("20.0000"))
+    # Both funds go back to the NAV of their latest remaining record.
+    assert _nav_state(db, w.fund_a) == (D("10.0000"), datetime(2026, 1, 10), D("1000.00"))
+    assert _nav_state(db, w.fund_b) == (D("20.0000"), datetime(2026, 1, 10), D("1000.00"))
+
+
+def test_delete_switch_keeps_a_nav_set_after_it(mf_world, db):
+    """Only a NAV that came from the switch is taken back."""
+    w = mf_world
+    _two_funds(w)
+    out, _ = f.mf_switch(w.api, w.uk, w.fund_a, w.fund_b, 40, "480.00", 20, "480.00",
+                         date="2026-02-10T00:00:00")
+    w.api.put(f"/ledger/{w.uk}/mutual-fund/{w.fund_b}/update-nav", {"latest_nav": 25})
+    w.api.delete(f"/ledger/{w.uk}/mf-transaction/{out['mf_transaction_id']}")
+    assert _nav_state(db, w.fund_a) == (D("10.0000"), datetime(2026, 1, 10), D("1000.00"))
+    nav, when, value = _nav_state(db, w.fund_b)
+    assert (nav, value) == (D("25.0000"), D("1250.00"))
+    assert when > datetime(2026, 2, 10)
+
+
+def test_delete_switch_with_a_utc_date_still_reverts_the_nav(mf_world, db):
+    w = mf_world
+    _two_funds(w)
+    _, into = f.mf_switch(w.api, w.uk, w.fund_a, w.fund_b, 40, "480.00", 20, "480.00",
+                          date="2026-02-10T09:30:00.123Z")
+    w.api.delete(f"/ledger/{w.uk}/mf-transaction/{into['mf_transaction_id']}")
+    assert [_nav_state(db, fund)[0] for fund in (w.fund_a, w.fund_b)] == [D("10.0000"), D("20.0000")]
+
+
+@pytest.mark.parametrize("side", [0, 1], ids=["by-switch-out", "by-switch-in"])
+def test_delete_switch_is_refused_whole_when_its_units_are_gone(mf_world, db, side):
+    """The switched-in units have been sold, so the switch cannot be undone.
+    The refusal must leave both funds as they were, whichever row is sent."""
+    w = mf_world
+    f.mf_buy(w.api, w.uk, w.fund_a, w.broker, 100, "1000.00")
+    rows = f.mf_switch(w.api, w.uk, w.fund_a, w.fund_b, 40, "480.00", 20, "480.00")
+    f.mf_sell(w.api, w.uk, w.fund_b, w.broker, 15, "375.00")
+    with db.unchanged():
+        body = w.api.delete(f"/ledger/{w.uk}/mf-transaction/{rows[side]['mf_transaction_id']}", expect=400)
+        assert "Insufficient units" in detail(body)
 
 
 def test_delete_does_not_follow_a_link_into_another_ledger(mf_world, db):
@@ -408,6 +453,61 @@ def test_listings(mf_world):
     assert {r["account_name"] for r in of_a if r["transaction_type"] == "buy"} == {"Broker cash"}
     assert {r["target_fund_name"] for r in of_a if r["transaction_type"] == "switch_out"} == {"Fund B"}
     w.api.get(f"/ledger/{w.uk}/mutual-fund/99999/transactions", expect=404)
+
+
+# -- cost basis ------------------------------------------------------------------
+# The average cost is always invested cash / units; a sell's cost is its share
+# of invested cash, rounded once to the 2 decimals its record stores.
+
+
+def test_sell_then_delete_restores_the_fund_exactly(mf_world, db):
+    """3 units for 100.00 is 33.3333 a unit, which does not round."""
+    w = mf_world
+    f.mf_buy(w.api, w.uk, w.fund_a, w.broker, 3, "100.00")
+    before = _counters(db, w.fund_a)
+    for units in (1, 2, 3):
+        sell = f.mf_sell(w.api, w.uk, w.fund_a, w.broker, units, "40.00")
+        w.api.delete(f"/ledger/{w.uk}/mf-transaction/{sell['mf_transaction_id']}")
+        assert _counters(db, w.fund_a) == before
+
+
+def test_the_fund_always_equals_the_sum_of_its_records(mf_world, db):
+    w = mf_world
+    f.mf_buy(w.api, w.uk, w.fund_a, w.broker, 3, "100.00")
+    f.mf_sell(w.api, w.uk, w.fund_a, w.broker, 1, "40.00")
+    f.mf_buy(w.api, w.uk, w.fund_a, w.broker, "7.123", "251.37")
+    f.mf_switch(w.api, w.uk, w.fund_a, w.fund_b, "2.777", "99.99", "1.234", "99.99")
+    f.mf_sell(w.api, w.uk, w.fund_a, w.broker, "0.001", "0.04")
+    sums = db.one(
+        "SELECT sum(CASE WHEN transaction_type = 'buy' THEN units ELSE -units END) AS units,"
+        " sum(CASE WHEN transaction_type = 'buy' THEN amount_excluding_charges"
+        "     ELSE -cost_basis_of_units_sold END) AS invested,"
+        " sum(realized_gain) AS gain FROM mf_transactions WHERE mutual_fund_id = %(id)s", id=w.fund_a)
+    fund = _counters(db, w.fund_a)
+    assert (fund["units"], fund["invested"], fund["gain"]) == (sums["units"], sums["invested"], sums["gain"])
+    assert fund["avg"] == round(fund["invested"] / fund["units"], 4)
+
+
+def test_a_drifted_average_is_corrected_by_the_next_trade(mf_world, db):
+    w = mf_world
+    f.mf_buy(w.api, w.uk, w.fund_a, w.broker, 100, "1000.00")
+    db.execute("UPDATE mutual_funds SET average_cost_per_unit = 11 WHERE mutual_fund_id = %(id)s", id=w.fund_a)
+    sell = f.mf_sell(w.api, w.uk, w.fund_a, w.broker, 10, "120.00")
+    assert db.mf_row(sell["mf_transaction_id"])["cost_basis_of_units_sold"] == D("100.00")
+    assert _counters(db, w.fund_a)["avg"] == D("10.0000")
+
+
+def test_units_round_once_and_the_fund_follows_the_records(mf_world, db):
+    """10.0005 is stored as 10.001 in the record; the fund must move by that,
+    or a buy and a sell of it would leave the fund off its records."""
+    w = mf_world
+    f.mf_buy(w.api, w.uk, w.fund_a, w.broker, "10.0005", "100.00")
+    f.mf_buy(w.api, w.uk, w.fund_a, w.broker, "10.0005", "100.00")
+    assert _counters(db, w.fund_a)["units"] == D("20.002")
+    f.mf_sell(w.api, w.uk, w.fund_a, w.broker, "10.0005", "120.00")
+    assert _counters(db, w.fund_a)["units"] == D("10.001")
+    f.mf_switch(w.api, w.uk, w.fund_a, w.fund_b, "1.0005", "12.00", "2.0005", "12.00")
+    assert (_counters(db, w.fund_a)["units"], _counters(db, w.fund_b)["units"]) == (D("9.000"), D("2.001"))
 
 
 # -- liability accounts and rounding ---------------------------------------------
@@ -486,3 +586,10 @@ def test_an_amount_that_rounds_to_nothing_is_refused(mf_world, db):
     with db.unchanged():
         body = f.mf_buy(w.api, w.uk, w.fund_a, w.broker, 1, "0.004", expect=400)
         assert "greater than 0" in detail(body)
+        body = f.mf_buy(w.api, w.uk, w.fund_a, w.broker, "0.0004", "10.00", expect=400)
+        assert "Units must be greater than 0" in detail(body)
+    # A switch checks both sides before it writes the first.
+    f.mf_buy(w.api, w.uk, w.fund_a, w.broker, 10, "100.00")
+    with db.unchanged():
+        f.mf_switch(w.api, w.uk, w.fund_a, w.fund_b, 1, "10.00", 1, "0.004", expect=400)
+        f.mf_switch(w.api, w.uk, w.fund_a, w.fund_b, 1, "10.00", "0.0004", "10.00", expect=400)
