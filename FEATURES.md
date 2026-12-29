@@ -101,7 +101,7 @@ Cashio is a full-stack personal finance management application supporting multi-
 | MF Yearly Investments | Annual investment amounts |
 | MF Corpus Growth | Cumulative investment value over time |
 
-**Report** (`GET /ledger/{id}/report`; API only, no UI page): income and expense for any period, filtered by category, account, owner, store, location, tags or notes, and grouped by up to two of year, month, category, parent category, store, location, tag, account and owner. Split transactions count by split and refunds are netted. For example, spend at one store per month is a single call
+**Report** (`GET /ledger/{id}/report`; API only, no UI page; the `cashio_report` tool of the AI assistants uses it): income and expense for any period, filtered by category, account, owner, store, location, tags or notes, and grouped by up to two of year, month, category, parent category, store, location, tag, account and owner. Split transactions count by split and refunds are netted. For example, spend at one store per month is a single call
 
 ---
 
